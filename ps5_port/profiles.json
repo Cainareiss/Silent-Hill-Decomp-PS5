@@ -1,0 +1,44 @@
+{
+  "2160p60": {
+    "width": 3840,
+    "height": 2160,
+    "fps": 60,
+    "title_id": "PPSA98542",
+    "title_name": "Silent Hill PS5 - 4K 60"
+  },
+  "2160p120": {
+    "width": 3840,
+    "height": 2160,
+    "fps": 120,
+    "title_id": "PPSA98543",
+    "title_name": "Silent Hill PS5 - 4K 120"
+  },
+  "1440p60": {
+    "width": 2560,
+    "height": 1440,
+    "fps": 60,
+    "title_id": "PPSA98544",
+    "title_name": "Silent Hill PS5 - 1440p 60"
+  },
+  "1440p120": {
+    "width": 2560,
+    "height": 1440,
+    "fps": 120,
+    "title_id": "PPSA98545",
+    "title_name": "Silent Hill PS5 - 1440p 120"
+  },
+  "1080p60": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 60,
+    "title_id": "PPSA98546",
+    "title_name": "Silent Hill PS5 - 1080p 60"
+  },
+  "1080p120": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 120,
+    "title_id": "PPSA98547",
+    "title_name": "Silent Hill PS5 - 1080p 120"
+  }
+}

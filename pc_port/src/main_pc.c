@@ -11,6 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <dirent.h>
+#ifdef __PROSPERO__
+#include <sys/stat.h>
+#include <unistd.h>
+int ps5_elevate(void);
+#endif
 #include <time.h>
 
 #define SDL_MAIN_HANDLED
@@ -809,6 +814,9 @@ int Sh_LogSetEnabled(int on)
     return 1;
 }
 
+#ifdef __PROSPERO__
+#define main sh_game_main
+#endif
 int main(int argc, char* argv[])
 {
     /* Log file is NOT opened until after config load. SH_DBG calls before
@@ -816,6 +824,10 @@ int main(int argc, char* argv[])
      * handle). Avoids creating SilentHill.log when enable_debug_log=0.
      * The relaunch hook is registered first so it runs last of all. */
     atexit(PsyX_Backend_RelaunchAtExit);
+#ifdef __PROSPERO__
+    mkdir("/data/SilentHill", 0777);
+    mkdir("/data/SilentHill/gamedata", 0777);
+#endif
     atexit(Sh_LogAtExitFlush);
     Sh_InstallCrashFilter();
 
@@ -824,6 +836,33 @@ int main(int argc, char* argv[])
 
     /* Load config file */
     PcConfig_Load("config.cfg");
+#ifdef __PROSPERO__
+    /* No language in the config yet: follow the console's. */
+    if (g_PcConfig.languageCode[0] == '\0')
+    {
+        extern const char* ps5_system_language_code(void);
+        const char*        code = ps5_system_language_code();
+
+        if (code)
+            snprintf(g_PcConfig.languageCode, sizeof(g_PcConfig.languageCode), "%s", code);
+    }
+
+    /* The current PS5 SDL bridge owns one fixed fullscreen drawable.  Keep
+     * the game's logical render size identical to the selected verified SDK
+     * profile; accepting an old desktop config here would make window/context
+     * creation fail before the options menu can repair it. */
+    g_PcConfig.windowWidth     = SH_PS5_DISPLAY_WIDTH;
+    g_PcConfig.windowHeight    = SH_PS5_DISPLAY_HEIGHT;
+    g_PcConfig.fullscreen      = 1;
+    g_PcConfig.refreshRate     = SH_PS5_DISPLAY_FPS;
+    g_PcConfig.vsync           = 1;
+    g_PcConfig.fpsCap          = SH_PS5_DISPLAY_FPS;
+    g_PcConfig.frameInterp     = 0;
+    g_PcConfig.frameInterpFps  = 0;
+    g_PcConfig.nativeResolution = 0;
+    g_PcConfig.msaaSamples     = 0;
+    snprintf(g_PcConfig.renderer, sizeof(g_PcConfig.renderer), "%s", "gl");
+#endif
     PcAudioConfig_Load("config.cfg");
 
     /* The relaunch after a lost Vulkan/D3D11 device passes "-renderer gl";
@@ -853,6 +892,15 @@ int main(int argc, char* argv[])
     if (g_PcConfig.enableDebugLog) {
         SH_DebugLogInit();
         SH_DBG("[SH] main() entered (log opened post-config)");
+#ifdef __PROSPERO__
+        {
+            extern const char* ps5_unlock_trace(void);
+            extern int g_Ps5SystemLangId;
+            SH_DBG("[PS5] unlock trace: %s", ps5_unlock_trace());
+            SH_DBG("[PS5] system language id %d -> language \"%s\"", g_Ps5SystemLangId,
+                   g_PcConfig.languageCode[0] ? g_PcConfig.languageCode : "(disc default)");
+        }
+#endif
         {
             /* The [PERF] line's GPU time: only measured when there is a log to read it. */
             extern int g_PsyX_GpuTimerWanted;
@@ -1136,6 +1184,9 @@ int main(int argc, char* argv[])
 
     /* Before PsyX_Initialise: the window is confined as soon as it is created. */
     g_cfg_confineCursor = g_PcConfig.confineCursor;
+#ifndef SH_PS5
+    g_cfg_showFps = g_PcConfig.showFps;
+#endif
 
     /* Prims that stay point-sampled under the Menus filter (PsyX_GPU.cpp). */
     g_PsyX_TextGlyphTest = Pc_UnfilteredPrim;

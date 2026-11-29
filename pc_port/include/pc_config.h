@@ -57,6 +57,7 @@ typedef struct {
     int windowHeight;
     int fullscreen;      /* 0 = windowed, 1 = exclusive fullscreen, 2 = borderless (desktop) */
     int confineCursor;   /* keep the pointer inside the window while focused, fullscreen/borderless only (config key: confine_cursor) */
+    int showFps;         /* 1 = draw a frames-per-second box in the top-right corner (config key: show_fps) */
     int disableCulling;  /* 1 = render all objects regardless of view angle */
     int worldVisibility; /* fog below 1.0 only: 1 = the whole town draws, 0 = the game's own far
                           * caps. Saved, so raising and lowering the fog again keeps the choice

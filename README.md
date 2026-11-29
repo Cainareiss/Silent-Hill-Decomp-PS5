@@ -11,6 +11,14 @@
 
   Play on the web: https://sh1pc.com/play/
 
+## Unofficial PS5 native port
+
+This branch adds native PS5 packaging with selectable 4K, 1440p and 1080p
+profiles at 60 or 120 Hz. The profiles install side by side and share game
+data/saves; see [ps5_port/README.md](ps5_port/README.md) for requirements,
+build commands and the console test matrix. The PS5 build contains no game
+disc image or other copyrighted game data.
+
   <img width="3440" height="1440" alt="build Screenshot 2026 10 26 - 22 38 03 43" src="https://github.com/user-attachments/assets/92876446-9a5a-4069-8cd2-5071149b7fe5" />
 21:9 3440x1440 resolution, per-pixel character lighting, Anti-aliasing, Anisotropic filtering + dithering
 

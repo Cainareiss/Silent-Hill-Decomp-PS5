@@ -36,6 +36,16 @@ option(SH_ASAN "Enable AddressSanitizer for memory corruption detection" OFF)
 # headers at build time and nothing is bundled or linked. See the ffmpeg section below.
 option(SH_FMV_FFMPEG "Enable ffmpeg FMV fallback decoder (h264/h265/vp9/av1, mp4/mkv/webm)" ON)
 
+if(SH_PS5)
+    set(SH_PS5_DISPLAY_WIDTH 3840 CACHE STRING "PS5 render/output width")
+    set(SH_PS5_DISPLAY_HEIGHT 2160 CACHE STRING "PS5 render/output height")
+    set(SH_PS5_DISPLAY_FPS 60 CACHE STRING "PS5 target/output refresh")
+    add_compile_definitions(
+        SH_PS5_DISPLAY_WIDTH=${SH_PS5_DISPLAY_WIDTH}
+        SH_PS5_DISPLAY_HEIGHT=${SH_PS5_DISPLAY_HEIGHT}
+        SH_PS5_DISPLAY_FPS=${SH_PS5_DISPLAY_FPS})
+endif()
+
 # =============================================================================
 # Version defines - default to USA
 # =============================================================================
@@ -176,6 +186,13 @@ file(GLOB_RECURSE PC_PORT_SOURCES CONFIGURE_DEPENDS
 # =============================================================================
 # Executable
 # =============================================================================
+if(SH_PS5)
+    list(APPEND PC_PORT_SOURCES "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_stubs.c" "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_unlock.c" "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_paths.c" "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_exit.c" "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_main.c" "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_elevate.c" "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_elevate.cpp" "${CMAKE_SOURCE_DIR}/../ps5_port/src/elevation/elevation.cpp")
+    list(FILTER PC_PORT_SOURCES EXCLUDE REGEX "/fmv/ReadAVI\\.cpp$")
+    list(APPEND PC_PORT_SOURCES "${CMAKE_SOURCE_DIR}/../ps5_port/src/fmv_shim/ReadAVI_ps5.cpp")
+    set_source_files_properties("${CMAKE_SOURCE_DIR}/src/fmv/fmv_player.cpp" PROPERTIES COMPILE_OPTIONS "-fexceptions")
+    set_source_files_properties("${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_elevate.cpp" "${CMAKE_SOURCE_DIR}/../ps5_port/src/elevation/elevation.cpp" PROPERTIES COMPILE_OPTIONS "-std=c++20")
+endif()
 # Exclude map overlay stub since we now compile map0_s00 which provides g_MapOverlayHeader
 list(FILTER PC_PORT_SOURCES EXCLUDE REGEX "map_overlay_stub\\.c$")
 # PC PORT: drop the combat_target.c aiming shim; the real decompiled func_8005CD38

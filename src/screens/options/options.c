@@ -567,10 +567,16 @@ static int PcOpt_ValIndex(const s_PcOpt* e)
 static const char* PcOpt_ValueLabel(const s_PcOpt* e, char* buf, int bufsz)
 {
     if (e->kind == PCK_RES) {
+#ifdef SH_PS5
+        snprintf(buf, bufsz, "%dx%d_%dHz", SH_PS5_DISPLAY_WIDTH,
+                 SH_PS5_DISPLAY_HEIGHT, SH_PS5_DISPLAY_FPS);
+        return buf;
+#else
         if (g_PcConfig.nativeResolution)
             return "Native_PSX";
         snprintf(buf, bufsz, "%dx%d", g_PcConfig.windowWidth, g_PcConfig.windowHeight);
         return buf;
+#endif
     }
     if (e->kind == PCK_SLIDER) {
         snprintf(buf, bufsz, "%.2f", e->ffield ? *e->ffield : 0.0f);
@@ -633,6 +639,14 @@ static void PcOpt_Adjust(const s_PcOpt* e, int dir)
 {
     char buf[24];
     char vbuf[24];
+
+#ifdef SH_PS5
+    /* The native SDL/OpenGL surface is fixed by the installed SDK profile.
+     * Resolution/refresh changes are separate home-screen profiles; trying to
+     * resize this live surface would make the driver reject the window. */
+    if (e->kind == PCK_RES || e->kind == PCK_WINMODE)
+        return;
+#endif
 
     if (e->kind == PCK_RES) {
         int rw[64], rh[64];
@@ -1711,6 +1725,13 @@ static int PcOpt_ResList(int* w, int* h, int max)
 #include "pc_chara_select.h"
 #include "pc_native_menu_draw.h"
 
+/* The PC port's extra options screen is the PS5 one on this build. */
+#ifdef SH_PS5
+#define PC_OPTIONS_LABEL "PS5_Options"
+#else
+#define PC_OPTIONS_LABEL "PC_Options"
+#endif
+
 /* Shared with the header draw: 1 while the reset dialog is up (label turns red). */
 int g_PcOptResetConfirmActive = 0;
 
@@ -2070,7 +2091,7 @@ static void Options_PcOptionsMenu_EntryStringsDraw(void)
     int            count, i;
     const s_PcOpt* tbl = PcOpt_Page(&count);
     DVECTOR        strPos  = { PC_AR_USA(220, 100), 20 };
-    const char*    HEADING = "PC_Options";
+    const char*    HEADING = PC_OPTIONS_LABEL;
 
     Gfx_StringSetColor(StringColorId_White);
     Gfx_StringSetPosition(strPos.vx, strPos.vy);
@@ -2936,6 +2957,10 @@ void Options_MainOptionsMenu_Control(void) // 0x801E3770
 
         case MainOptionsMenuEntry_Controller:
             // Enter controller screen.
+#ifdef SH_PS5
+            /* Shown but locked on PS5: pressing it does nothing. */
+            break;
+#endif
             if (g_Controller0->clickedBtnFlags & g_GameWorkPtr->config.controllerConfig.enter)
             {
                 Sd_PlaySfx(Sfx_MenuConfirm, 0, 64);
@@ -3429,7 +3454,7 @@ void Options_MainOptionsMenu_EntryStringsDraw(void) // 0x801E42EC
         "Brightness_Level",
         "Controller_Config",
 #ifdef SH_PC_PORT
-        "PC_Options",
+        PC_OPTIONS_LABEL,
 #else
         "Screen_Position",
 #endif

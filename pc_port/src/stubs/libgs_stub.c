@@ -290,7 +290,8 @@ void GsDrawOt(GsOT *ot)
         g_currentOTBucketCount = 1 << ot->length;
         PsyX_ClearGteDepthTable();
 
-        /* The double-precision form is desktop-only; ES 3.0 has glClearDepthf. */
+        /* The current PS5 OpenGL runtime accelerates ordinary depth/stencil
+         * clears, so use the same proven path as desktop OpenGL. */
         if (g_grCaps.clearDepthDouble)
             glClearDepth(1.0f);
         else

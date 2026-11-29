@@ -4919,7 +4919,7 @@ u8 func_8005AA08(s_MeshHeader* meshHdr, s32 arg1, s_GteScratchData2* scratchData
 
     if (meshHdr->normalCount == 0)
     {
-        return;
+        return 0;
     }
 
     sp0.cd = 0;
