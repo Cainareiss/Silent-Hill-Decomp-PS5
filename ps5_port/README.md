@@ -35,17 +35,14 @@ a porta HDMI e a configuração do PS5 também precisam aceitar 120 Hz.
 
 - checkout atual de `ps5-native-app-boilerplate`;
 - Payload SDK público para PS5;
-- checkout do `ps5-opengl` e o SDK 1.0.2 com modos de saída em runtime (SDKs
-  antigos de perfil fixo também continuam aceitos);
-- SDL2 PS5 compilado para o perfil escolhido e, no SDK dinâmico, chamando
-  `eglSetDisplayModePS5`/`eglSetDisplayRefreshPS5` antes de inicializar EGL;
+- checkout do `ps5-opengl` e um SDK instalado para cada perfil desejado;
+- SDL2 PS5 compilado contra o mesmo perfil do SDK OpenGL;
 - prefixo PacBrew contendo OpenAL e libjpeg reais;
 - CMake, Ninja, Python 3, LLVM/Clang 18 e Git no host.
 
-O build rejeita automaticamente um SDL de resolução ou frequência diferente.
-Com SDK OpenGL fixo, o perfil do GL também precisa coincidir; com o SDK 1.0.2,
-um único GL atende os seis modos e o SDL seleciona o modo antes de criar o
-drawable.
+O build rejeita automaticamente uma combinação OpenGL/SDL de resolução ou
+frequência diferente. Isso evita um `eboot` que compila, mas falha ao criar o
+drawable no console.
 
 ## Ambiente
 
@@ -65,29 +62,6 @@ export PS5_PROFILES_ROOT=/caminho/perfis
 
 Também é possível informar diretamente `PS5_OPENGL_PREFIX` e
 `PS5_SDL_PREFIX`. Nesse caso, ambos precisam pertencer ao perfil escolhido.
-
-Para o SDK OpenGL 1.0.2, aplique `ps5_port/SDL2-runtime-display.patch` no
-checkout de `ps5-opengl` antes de compilar a integração SDL2. Informe ao CMake
-da SDL os três valores do perfil, por exemplo:
-
-```bash
-git apply /caminho/Silent-Hill-Decomp-PS5/ps5_port/SDL2-runtime-display.patch
-cmake -S integration/SDL2 -B build-sdl-1080p120 \
-  -DSDL_SOURCE=/caminho/SDL \
-  -DPS5_OPENGL_PREFIX=/caminho/ps5-opengl-sdk-1.0.2 \
-  -DSH_PS5_DISPLAY_WIDTH=1920 \
-  -DSH_PS5_DISPLAY_HEIGHT=1080 \
-  -DSH_PS5_DISPLAY_FPS=120
-cmake --build build-sdl-1080p120
-cmake --install build-sdl-1080p120 --prefix /caminho/sdl-1080p120
-python3 ps5_port/tools/write-sdl-receipt.py \
-  /caminho/sdl-1080p120 1920 1080 120 \
-  --sdl-commit 8c56053f13ca13a0c050de613706ff69eb615836
-```
-
-O prefixo instalado da SDL deve possuir `share/SDL2/receipt.json`, com
-`display_profile` contendo exatamente `width`, `height` e `fps`. Essa receita
-é verificada antes de qualquer objeto do jogo ser compilado.
 
 ## Compilar e empacotar
 
@@ -112,6 +86,21 @@ Todos os seis perfis:
 Os pacotes ficam em `dist/<perfil>/SilentHill-PS5-<perfil>-<TITLE_ID>.zip`.
 O heap do título é de 1 GiB, a pilha principal de 32 MiB e OpenAL é obrigatório;
 o antigo backend silencioso não participa do build.
+
+Para uso com ShadowMountPlus, converta a pasta para uma imagem exFAT. O formato
+usado no teste funcional do PS5 é uma imagem única, não um ZIP:
+
+```bash
+python3 -m pip install -e /caminho/MkPFS
+./ps5_port/package-exfat.sh 1080p120
+```
+
+O resultado fica em `dist/1080p120/PPSA98547.exfat`. Copie somente esse arquivo
+para `/data/homebrew/` ou para a pasta `homebrew` da unidade USB monitorada pelo
+ShadowMountPlus. Remova qualquer pasta ou outra imagem com o mesmo Title ID dos
+caminhos monitorados, pois duas cópias podem fazer o launcher montar a saída
+errada. A imagem mantém `eboot.bin`, `sce_module/libc.prx` e `sce_sys/param.json`
+na raiz.
 
 ## Instalação e dados do jogo
 
