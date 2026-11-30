@@ -315,7 +315,7 @@ index 3f2ab2d..908a937 100644
  #   include <android/log.h>
  #   define LOG_TAG_EMU "[PsyX] "
 diff --git a/src/render/PsyX_render.cpp b/src/render/PsyX_render.cpp
-index 1e5edbf..649c508 100644
+index 1e5edbf..8143d98 100644
 --- a/src/render/PsyX_render.cpp
 +++ b/src/render/PsyX_render.cpp
 @@ -1486,6 +1486,11 @@ int GR_InitialiseGLContext(char* windowName, int fullscreen)
@@ -601,15 +601,20 @@ index 1e5edbf..649c508 100644
  
  	GR_RestoreStoredFramebufferRegion();
  
-@@ -8417,6 +8528,7 @@ static void GR_GpuTimerFrame(int beforeSwap)
+@@ -8417,6 +8528,12 @@ static void GR_GpuTimerFrame(int beforeSwap)
  
  void GR_SwapWindow()
  {
 +	PSYX_BOOT_STAGE("GR_SwapWindow: entered");
++	{
++		char stage[112];
++		snprintf(stage, sizeof(stage), "GR_SwapWindow: FBO=%u present=%dx%d", (unsigned)g_internalFBO, g_presentWidth, g_presentHeight);
++		PSYX_BOOT_STAGE(stage);
++	}
  	/* A synthesised frame is not a game frame: the per-frame counters
  	 * close on the real one. */
  	if (!s_fgIntermediateSwap)
-@@ -8427,6 +8539,7 @@ void GR_SwapWindow()
+@@ -8427,6 +8544,7 @@ void GR_SwapWindow()
  		PsyX_PerfFrameEnd();
  	}
  	GR_DiagGLError("end of frame");
@@ -617,7 +622,37 @@ index 1e5edbf..649c508 100644
  
  	/* Stretch the internal target onto the real window. This is the only bind of
  	 * framebuffer 0 that genuinely means "the window" -- every other one means
-@@ -8456,6 +8569,7 @@ void GR_SwapWindow()
+@@ -8434,18 +8552,25 @@ void GR_SwapWindow()
+ 	 * internal resolution scales up smoothly rather than blockily. */
+ 	if (g_internalFBO != 0 && g_presentWidth > 0 && g_presentHeight > 0)
+ 	{
++		PSYX_BOOT_STAGE("GR_SwapWindow: entering internal-FBO blit path");
+ 		int dx, dy, dw, dh;
+ 		GLuint src = GR_ScreenReadFBO();   /* resolves first when multisampled */
++		PSYX_BOOT_STAGE("GR_SwapWindow: after screen read FBO resolve");
+ 
+ 		GR_PresentRect(&dx, &dy, &dw, &dh);
++		PSYX_BOOT_STAGE("GR_SwapWindow: after present rectangle");
+ 
+ 		glBindFramebuffer(GL_READ_FRAMEBUFFER, src);
++		PSYX_BOOT_STAGE("GR_SwapWindow: after read framebuffer bind");
+ 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
++		PSYX_BOOT_STAGE("GR_SwapWindow: after window framebuffer bind");
+ 		GR_Viewport(0, 0, g_presentWidth, g_presentHeight);
++		PSYX_BOOT_STAGE("GR_SwapWindow: after present viewport");
+ 
+ 		/* Scissor would clip both the clear and the blit to whatever the frame
+ 		 * last set, so it is off for the present. */
+ 		glDisable(GL_SCISSOR_TEST);
++		PSYX_BOOT_STAGE("GR_SwapWindow: after scissor disable");
+ 
+ 		/* Only needed when the image does not fill the window, but harmless
+ 		 * otherwise and it keeps stale edges from ever showing through. */
+@@ -8453,9 +8578,11 @@ void GR_SwapWindow()
+ 		{
+ 			glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+ 			glClear(GL_COLOR_BUFFER_BIT);
++			PSYX_BOOT_STAGE("GR_SwapWindow: after letterbox clear");
  		}
  
  		GR_PresentBlit(src, dx, dy, dw, dh);
@@ -625,10 +660,22 @@ index 1e5edbf..649c508 100644
  
  		/* Native: the PC overlays draw now, onto the window over the scaled
  		 * picture, in the same 4:3 rect -- so their pointer fractions still
-@@ -8499,10 +8613,13 @@ void GR_SwapWindow()
+@@ -8490,6 +8617,7 @@ void GR_SwapWindow()
+ 		 * presents nothing (a black window) when an FBO is still bound at
+ 		 * flushBuffer, even though framebuffer 0 holds the finished frame. */
+ 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
++		PSYX_BOOT_STAGE("GR_SwapWindow: after binding window for swap");
+ #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+ 		{
+ 			extern void PsyX_TimedScreenshots(void);
+@@ -8497,12 +8625,17 @@ void GR_SwapWindow()
+ 		}
+ #endif
  		GR_GpuTimerFrame(1);
++		PSYX_BOOT_STAGE("GR_SwapWindow: after GPU timer begin");
  		{
  			const Uint64 swapT0 = SDL_GetPerformanceCounter();
++			PSYX_BOOT_STAGE("GR_SwapWindow: after performance counter");
 +			PSYX_BOOT_STAGE("GR_SwapWindow: before SDL swap");
  			SDL_GL_SwapWindow(g_window);
 +			PSYX_BOOT_STAGE("GR_SwapWindow: after SDL swap");
@@ -639,7 +686,7 @@ index 1e5edbf..649c508 100644
  		if (g_internalFBO)
  			glBindFramebuffer(GL_FRAMEBUFFER, g_internalFBO);
  	}
-@@ -9149,4 +9266,4 @@ void GR_PopDebugLabel()
+@@ -9149,4 +9282,4 @@ void GR_PopDebugLabel()
  		return;
  	glPopDebugGroup();
  #endif
