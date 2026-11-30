@@ -14,7 +14,9 @@
 #ifdef __PROSPERO__
 #include <sys/stat.h>
 #include <unistd.h>
-int ps5_elevate(void);
+#include "dbg_overlay.h"
+void ps5_boot_stage(const char* mode, const char* stage);
+extern const char* g_Ps5Root;
 #endif
 #include <time.h>
 
@@ -527,7 +529,7 @@ static void Pc_ApplyDiscRegion(const char* discPath, e_GameRegion region)
 /* Locate the disc image and select the matching region tables. Priority:
  * USA, then PAL, then the long European name (US wins if several exist). If
  * none of those names match but some .bin is present, autodetect by region. */
-const char* PcPort_GetGameDiscPath(void)
+static const char* PcPort_FindGameDisc(const char* gameDataDir)
 {
     static const struct { const char* name; int region; } s_known[] = {
         { "Silent Hill (USA).bin",                        Region_USA },
@@ -539,10 +541,6 @@ const char* PcPort_GetGameDiscPath(void)
     int  i;
     DIR* dir;
 
-    if (g_DiscResolved)
-        return g_GameDiscPath;
-    g_DiscResolved = 1;
-
     /* Config `disc_image` (launcher Disc dropdown): an exact filename beats
      * every auto rule — this is how fan-translated / modified images get
      * selected over the vanilla name-priority order. Region still comes from
@@ -551,7 +549,7 @@ const char* PcPort_GetGameDiscPath(void)
     {
         FILE* f;
 
-        snprintf(path, sizeof(path), "%s/%s", g_GameDataPath, g_PcConfig.discImage);
+        snprintf(path, sizeof(path), "%s/%s", gameDataDir, g_PcConfig.discImage);
         f = fopen(path, "rb");
         if (f)
         {
@@ -599,7 +597,7 @@ const char* PcPort_GetGameDiscPath(void)
             for (i = 0; i < (int)(sizeof(s_known) / sizeof(s_known[0])); i++)
             {
                 FILE* f;
-                snprintf(path, sizeof(path), "%s/%s", g_GameDataPath, s_known[i].name);
+                snprintf(path, sizeof(path), "%s/%s", gameDataDir, s_known[i].name);
                 f = fopen(path, "rb");
                 if (f)
                 {
@@ -626,7 +624,7 @@ const char* PcPort_GetGameDiscPath(void)
             }
 
             /* Autodetect any other .bin by its ISO boot serial. */
-            dir = opendir(g_GameDataPath);
+            dir = opendir(gameDataDir);
             if (dir)
             {
                 struct dirent* ent;
@@ -641,7 +639,7 @@ const char* PcPort_GetGameDiscPath(void)
                     if (l > 4 && (strcmp(nm + l - 4, ".bin") == 0 || strcmp(nm + l - 4, ".BIN") == 0))
                     {
                         int r;
-                        snprintf(path, sizeof(path), "%s/%s", g_GameDataPath, nm);
+                        snprintf(path, sizeof(path), "%s/%s", gameDataDir, nm);
                         r = Pc_DetectRegionFromBin(path);
                         if (r >= Region_USA && r <= Region_JPN && !regionPath[r][0])
                             snprintf(regionPath[r], sizeof(regionPath[r]), "%s", path);
@@ -671,6 +669,26 @@ const char* PcPort_GetGameDiscPath(void)
             }
         }
     }
+
+    return NULL;
+}
+
+const char* PcPort_GetGameDiscPath(void)
+{
+    if (g_DiscResolved)
+        return g_GameDiscPath;
+    g_DiscResolved = 1;
+    if (PcPort_FindGameDisc(g_GameDataPath))
+        return g_GameDiscPath;
+#ifdef __PROSPERO__
+    /* Saved user data can remain readable even if writes need /download0. */
+    if (strcmp(g_Ps5Root, "/data/SilentHill/") != 0 &&
+        PcPort_FindGameDisc("/data/SilentHill/gamedata"))
+        return g_GameDiscPath;
+    /* A folder build can carry the player's own disc beside the executable. */
+    if (PcPort_FindGameDisc("/app0/gamedata"))
+        return g_GameDiscPath;
+#endif
 
     Fs_InitFileTableForRegion(Region_USA); /* keep g_FileTable populated even with no disc */
     g_GameDiscPath[0] = '\0';
@@ -825,8 +843,7 @@ int main(int argc, char* argv[])
      * The relaunch hook is registered first so it runs last of all. */
     atexit(PsyX_Backend_RelaunchAtExit);
 #ifdef __PROSPERO__
-    mkdir("/data/SilentHill", 0777);
-    mkdir("/data/SilentHill/gamedata", 0777);
+    mkdir("gamedata", 0777);
 #endif
     atexit(Sh_LogAtExitFlush);
     Sh_InstallCrashFilter();
@@ -894,9 +911,7 @@ int main(int argc, char* argv[])
         SH_DBG("[SH] main() entered (log opened post-config)");
 #ifdef __PROSPERO__
         {
-            extern const char* ps5_unlock_trace(void);
             extern int g_Ps5SystemLangId;
-            SH_DBG("[PS5] unlock trace: %s", ps5_unlock_trace());
             SH_DBG("[PS5] system language id %d -> language \"%s\"", g_Ps5SystemLangId,
                    g_PcConfig.languageCode[0] ? g_PcConfig.languageCode : "(disc default)");
         }
@@ -1227,7 +1242,24 @@ int main(int argc, char* argv[])
 
     /* Initialize PsyCross (creates SDL2 window + OpenGL context) */
     SH_LOG("Initializing PsyCross (SDL2 + OpenGL)...");
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Starting renderer");
+#endif
     PsyX_Initialise("Silent Hill", windowWidth, windowHeight, g_PcConfig.fullscreen);
+#ifdef __PROSPERO__
+    /* PsyX_Initialise has no return value and tears down its window on error.
+     * Stop before the first GL function-pointer call if setup failed. */
+    if (!SDL_GL_GetCurrentWindow() || !SDL_GL_GetCurrentContext() || !glad_glGetString) {
+        char message[256];
+        const char* detail = SDL_GetError();
+        snprintf(message, sizeof(message), "Renderer failed to initialize%s%s",
+                 detail && detail[0] ? ": " : "", detail ? detail : "");
+        ps5_boot_stage("a", message);
+        SH_WARN("%s", message);
+        return 1;
+    }
+    ps5_boot_stage("a", "Renderer initialized");
+#endif
 
     SH_LOG("PsyCross initialized. Window: %dx%d", windowWidth, windowHeight);
 
@@ -1577,8 +1609,12 @@ int main(int argc, char* argv[])
              * SDL's message box is the one dialog that works the same on all
              * three, and SDL is already up by now. Say it, then leave
              * cleanly rather than crashing further in. */
-            char msg[768];
             SH_WARN("Game will not be able to load assets without a disc image.");
+#ifdef __PROSPERO__
+            ps5_boot_stage("a", "No Silent Hill disc image in gamedata");
+            DbgOverlay_ShowMissingDisc();
+#else
+            char msg[768];
             snprintf(msg, sizeof(msg),
                      "No Silent Hill disc image was found.\n\n"
                      "Put one in:\n  %s\n\n"
@@ -1588,6 +1624,7 @@ int main(int argc, char* argv[])
                      PcPort_GetGameDataPath());
             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
                                      "Silent Hill - no disc image found", msg, NULL);
+#endif
             PsyX_Shutdown();
             return 1;
         }

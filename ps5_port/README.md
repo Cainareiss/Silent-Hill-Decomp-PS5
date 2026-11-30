@@ -6,10 +6,9 @@ jogo ou material proprietário é incluído.
 
 ## Perfis de vídeo
 
-Cada perfil vira um título separado na tela inicial e compartilha os jogos,
-configurações e saves em `/data/SilentHill/`. Assim, se 4K/120 não sustentar a
-meta, basta abrir o perfil 1080p/120 ou 4K/60; não é necessário substituir o
-outro título.
+Cada perfil tem um ícone próprio na tela inicial. Quando `/data/SilentHill/`
+permite gravação, os perfis compartilham os dados existentes. Caso contrário,
+o aplicativo usa `/download0/`, a área de dados do próprio título.
 
 Dentro do jogo, `Render Scale` continua ajustável e persistente. Por exemplo,
 o perfil 4K pode manter a saída da TV em 2160p, mas renderizar internamente a
@@ -63,6 +62,23 @@ export PS5_PROFILES_ROOT=/caminho/perfis
 Também é possível informar diretamente `PS5_OPENGL_PREFIX` e
 `PS5_SDL_PREFIX`. Nesse caso, ambos precisam pertencer ao perfil escolhido.
 
+## Ícone, fundo e tema do menu
+
+Para montar uma cópia com a sua apresentação, prepare estes quatro arquivos em uma pasta privada, fora do repositório e da pasta de build.
+
+| Arquivo | Uso no PS5 | Formato |
+| --- | --- | --- |
+| `icon0.png` | Ícone do jogo | PNG de 512 × 512 |
+| `pic0.dds` | Fundo ao selecionar o jogo | DDS BC7 UNORM DX10 de 3840 × 2160, um nível |
+| `pic1.dds` | Fundo ao abrir o jogo | Mesmo formato de `pic0.dds`. A mesma imagem pode ser usada nos dois arquivos |
+| `snd0.at9` | Música ao selecionar o jogo | ATRAC9 em RIFF com loop a 48 kHz, até 2 MiB |
+
+```bash
+PS5_PRESENTATION_DIR=/caminho/privado/sce_sys ./ps5_port/package.sh 1080p120
+```
+
+O empacotador valida os quatro arquivos e os inclui na pasta do título e no ZIP. A imagem exFAT gerada a partir dessa pasta também contém a apresentação. Mantenha os originais em privado e distribua somente mídias que tenha autorização para compartilhar.
+
 ## Compilar e empacotar
 
 O padrão é 4K/60:
@@ -87,8 +103,8 @@ Os pacotes ficam em `dist/<perfil>/SilentHill-PS5-<perfil>-<TITLE_ID>.zip`.
 O heap do título é de 1 GiB, a pilha principal de 32 MiB e OpenAL é obrigatório;
 o antigo backend silencioso não participa do build.
 
-Para uso com ShadowMountPlus, converta a pasta para uma imagem exFAT. O formato
-usado no teste funcional do PS5 é uma imagem única, não um ZIP:
+O ZIP contém a pasta pronta para copiar. Para quem usa imagens exFAT, o
+empacotador também gera esse formato a partir da pasta:
 
 ```bash
 python3 -m pip install -e /caminho/MkPFS
@@ -104,16 +120,17 @@ na raiz.
 
 ## Instalação e dados do jogo
 
-Envie a pasta `PPSA...` do perfil para `/data/homebrew/` no PS5. Coloque os
-arquivos extraídos de uma cópia legítima do jogo em:
+Extraia o ZIP e coloque o arquivo `.bin` do seu disco original em
+`PPSA.../gamedata/`. Por exemplo, no perfil 1080p/120 o caminho é
+`PPSA98547/gamedata/Silent Hill (USA).bin`. O port também procura o disco
+existente em `/data/SilentHill/gamedata/` quando o console permite leitura.
+Mantenha seus saves e sua imagem de disco ao trocar de versão.
 
-```text
-/data/SilentHill/gamedata/
-```
-
-O port tenta obter acesso a `/data` pelo daemon Lapy e pelos caminhos LegacyJB
-já usados pelo fork experimental. Os assets livres do port são copiados de
-`/app0/assets` na primeira inicialização.
+Copie a pasta extraída para o mesmo local de aplicativos em pasta que você já
+usa no console. Deixe apenas uma cópia do mesmo Title ID nos locais monitorados.
+A versão 01.000.003 registra a entrada em `main` no arquivo `boot.log` da área
+de dados escolhida. Esse arquivo ajuda a distinguir falha de carregamento
+de uma falha posterior durante a inicialização do jogo.
 
 ## Validação no console
 

@@ -50,6 +50,7 @@ TEMPLATE = required_env_path("PS5_NATIVE_TEMPLATE")
 PAYLOAD_SDK = required_env_path("PS5_PAYLOAD_SDK")
 PACBREW_PREFIX = required_env_path("PS5_PACBREW_PREFIX")
 OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO / f"build/ps5-folder-{PROFILE}"
+PRESENTATION_FILES = ("icon0.png", "pic0.dds", "pic1.dds", "snd0.at9")
 
 
 def run(*args, **kw):
@@ -106,12 +107,24 @@ def link_inputs():
 
 def main():
     verify_display_profile()
+    presentation = None
+    if os.environ.get("PS5_PRESENTATION_DIR"):
+        presentation = required_env_path("PS5_PRESENTATION_DIR").resolve()
+        if presentation.is_relative_to(OUT.resolve()):
+            raise SystemExit("PS5_PRESENTATION_DIR must be outside the packaging work directory")
+        for name in PRESENTATION_FILES:
+            if not (presentation / name).is_file():
+                raise SystemExit(f"missing presentation file: {presentation / name}")
+        run("bash", TEMPLATE / "tools/validate-assets.sh", presentation)
     if OUT.exists():
         shutil.rmtree(OUT)
     objs, archives = link_inputs()
     OUT.mkdir(parents=True)
     for d in ("runtime", "sce_sys", "tooling", "tools"):
         shutil.copytree(TEMPLATE / d, OUT / d)
+    if presentation:
+        for name in PRESENTATION_FILES:
+            shutil.copyfile(presentation / name, OUT / "sce_sys" / name)
     # The native title builder is linked on the host and uses the clean-room
     # template's pinned zlib. Keep that dependency beside the copied tools;
     # only the Payload SDK is replaced below with the selected target SDK.
@@ -141,9 +154,13 @@ def main():
         shutil.copy2(GL_SOURCE / "native-app" / n, OUT / "tooling/native" / n)
 
     param = json.loads((GL_SOURCE / "native-app/param.json").read_text())
+    # The r2 title and the Chrono Trigger reference use the default page tables.
+    param.pop("amm", None)
+    param.pop("kernel", None)
     param["titleId"] = TITLE_ID
     param["conceptId"] = TITLE_ID[4:]
     param["contentId"] = f"UP9000-{TITLE_ID}_00-SILENTHILLPS5000"
+    param["contentVersion"] = "01.000.003"
     param["localizedParameters"]["en-US"]["titleName"] = TITLE_NAME
     hfr_flags = 0x80040
     param["attribute3"] = (int(param.get("attribute3", 0)) & ~hfr_flags) | (hfr_flags if DISPLAY_FPS == 120 else 0)
@@ -153,6 +170,14 @@ def main():
     old = "write_u64(result.data, result.heap_size, std::numeric_limits<std::uint64_t>::max());"
     t = writer.read_text()
     assert t.count(old) == 1
+    # The GOT can follow .data.rel.ro. Base the segment and its embedded
+    # process parameters on the first byte of RELRO, as in the input ELF.
+    got_base = "const std::uint64_t relro_file = got.file_offset;"
+    relro_base = "const std::uint64_t relro_file = got.file_offset - (got.address - relro_start);"
+    if t.count(got_base) == 1 and relro_base not in t:
+        t = t.replace(got_base, relro_base)
+    elif t.count(relro_base) != 1 or got_base in t:
+        raise SystemExit(f"unrecognized RELRO layout in {writer}")
     # One GiB gives the static map set, 4K renderer, decompression buffers and
     # texture-pack cache room without advertising the whole title memory pool
     # as malloc heap.  GPU/direct-memory allocations are managed separately.
@@ -216,15 +241,12 @@ def main():
         env[k] = ""
     run("bash", script, "Folder", env=env, cwd=OUT)
     app = OUT / "dist" / TITLE_ID
+    run(sys.executable, HERE / "verify-load-layout.py", app / "eboot.bin")
     shutil.copytree(REPO / "pc_port/assets", app / "assets")
     listing = sorted(p.relative_to(app / "assets").as_posix() for p in (app / "assets").rglob("*") if p.is_file())
     (app / "assets/manifest.txt").write_text("\n".join(listing) + "\n")
-    helper = OUT / "lapy-helper"
-    run("python3", HERE / "tools/build-lapy-helper.py", TITLE_ID, helper)
-    shutil.copy2(helper / "lapy.elf", app / "lapy.elf")
-    shutil.copy2(helper / "lapy-manifest.json", app / "lapy-manifest.json")
+    (app / "gamedata").mkdir()
     (app / "licenses").mkdir(exist_ok=True)
-    shutil.copy2(helper / "Lapy-MIT.txt", app / "licenses/Lapy-MIT.txt")
     shutil.copy2(REPO / "LICENSE", app / "licenses/Silent-Hill-Decomp-GPL-3.0.txt")
     shutil.copy2(REPO / "pc_port/PsyCross/LICENSE", app / "licenses/PsyCross-MIT.txt")
     copy_tree_if_present(GL_PREFIX / "share/licenses", app / "licenses/ps5-opengl")
@@ -235,11 +257,12 @@ def main():
     (app / "PS5_BUILD_INFO.txt").write_text(
         "Silent Hill Decomp - unofficial PS5 native port\n"
         f"source_commit={build_commit}\n"
+        f"content_version={param['contentVersion']}\n"
         f"profile={PROFILE}\n"
         f"display={DISPLAY_WIDTH}x{DISPLAY_HEIGHT}@{DISPLAY_FPS}\n"
         "renderer=PS5 OpenGL + SDL2\n"
         f"title_id={TITLE_ID}\n"
-        "game_data=/data/SilentHill/gamedata\n"
+        "game_data=/data/SilentHill/gamedata or /app0/gamedata\n"
         "No copyrighted game data is included. Use files from a copy you own.\n"
     )
     profile_dist = REPO / "dist" / PROFILE
@@ -248,7 +271,7 @@ def main():
         shutil.rmtree(final)
     final.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(app, final)
-    # The boilerplate zips the folder before the helper and the assets are added, so the
+    # The boilerplate zips the folder before the assets are added, so the
     # archive is rebuilt from the finished folder.
     archive = profile_dist / f"SilentHill-PS5-{PROFILE}-{TITLE_ID}.zip"
     archive.unlink(missing_ok=True)

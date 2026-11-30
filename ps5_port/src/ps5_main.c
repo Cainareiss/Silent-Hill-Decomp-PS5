@@ -1,5 +1,6 @@
 #include <pthread.h>
 #include <stddef.h>
+#include <stdio.h>
 
 /* Override ps5-opengl's weak 128 MiB allocator default. Silent Hill keeps map,
  * audio and texture resources alive across transitions; 1 GiB leaves room for
@@ -7,8 +8,18 @@
 const size_t ps5_opengl_heap_size = 1024u * 1024u * 1024u;
 
 int sh_game_main(int argc, char** argv);
-int ps5_elevate(void);
 void ps5_install_assets(void);
+void ps5_select_writable_root(void);
+
+void ps5_boot_stage(const char* mode, const char* stage)
+{
+    FILE* file = fopen("boot.log", mode);
+    if (file)
+    {
+        fprintf(file, "%s\n", stage);
+        fclose(file);
+    }
+}
 
 struct main_args
 {
@@ -31,11 +42,10 @@ int main(int argc, char** argv)
     pthread_attr_t attr;
     pthread_t thread;
 
-    /* The shipped assets are read from /app0 while the sandbox view is still intact: once the
-     * HEN lifts the process out of it, /app0 and /download0 are no longer visible. */
+    ps5_select_writable_root();
+    ps5_boot_stage("w", "Silent Hill: main entered");
     ps5_install_assets();
-    /* The HEN grant is asked for before any thread of ours exists (see ps5_unlock.c). */
-    ps5_elevate();
+    ps5_boot_stage("a", "Assets checked; starting game");
 
     a.argc = argc;
     a.argv = argv;

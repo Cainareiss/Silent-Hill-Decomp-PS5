@@ -6,6 +6,9 @@
 
 void DbgOverlay_Update(void);
 void DbgOverlay_Render(void);
+#ifdef __PROSPERO__
+void DbgOverlay_ShowMissingDisc(void);
+#endif
 void DbgOverlay_PushLine(const char* line);  /* console buffer only (SH_LOG/SH_WARN via g_ShOverlayPushLine) */
 void DbgOverlay_ToastLine(const char* line); /* + top-left toast when hidden (SH_DBG_ECHO via g_ShOverlayToastLine) */
 

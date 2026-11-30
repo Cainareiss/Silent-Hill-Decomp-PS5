@@ -3,13 +3,16 @@
 #include <errno.h>
 #include "sh_log.h"
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-const char* g_Ps5Root = "/data/SilentHill/";
+static const char k_DataRoot[] = "/data/SilentHill/";
+static const char k_DownloadRoot[] = "/download0/";
+const char* g_Ps5Root = k_DataRoot;
 /* The shipped assets (pc_port/assets) travel inside the title folder. */
 static const char* const k_Ps5AssetRoot = "/app0/assets/";
 
@@ -27,6 +30,19 @@ int __real_unlink(const char* path);
 int __real_rmdir(const char* path);
 int __real_rename(const char* from, const char* to);
 
+/* Prefer the existing installation when writable. The shell's ordinary writable
+ * mount also supports a title which can only read its packaged disc. */
+void ps5_select_writable_root(void)
+{
+    FILE* probe;
+    __real_mkdir("/data/SilentHill", 0777);
+    probe = __real_fopen("/data/SilentHill/boot.log", "a");
+    if (probe)
+        fclose(probe);
+    else
+        g_Ps5Root = k_DownloadRoot;
+}
+
 static const char* fix(const char* path, char* buf, size_t size)
 {
     if (!path || path[0] == '/')
@@ -37,36 +53,92 @@ static const char* fix(const char* path, char* buf, size_t size)
     return buf;
 }
 
-/* Read-only lookups: a file the user has not put under /data/SilentHill falls back to the
- * copy shipped in the title folder. Anything under /data/SilentHill wins, so languages,
- * fonts and the like stay overridable by dropping a file there. */
-static const char* fix_ro(const char* path, char* buf, size_t size)
+/* The active writable copy wins. Preserve overrides and saves from an older
+ * installation when the current mount is different. */
+static const char* other_root(void)
+{
+    return g_Ps5Root == k_DataRoot ? k_DownloadRoot : k_DataRoot;
+}
+
+static const char* find_file(const char* root, const char* relative, char* buf, size_t size)
 {
     struct stat st;
-    char        alt[1024];
-    const char* rel = path;
+    int n = snprintf(buf, size, "%s%s", root, relative);
+    return n >= 0 && (size_t)n < size && __real_stat(buf, &st) == 0 ? buf : NULL;
+}
 
+static const char* fix_ro(const char* path, char* buf, size_t size)
+{
     if (!path || path[0] == '/')
         return path;
-    path = fix(path, buf, size);
-    if (__real_stat(path, &st) == 0)
-        return path;
-    while (rel[0] == '.' && rel[1] == '/')
-        rel += 2;
-    snprintf(alt, sizeof(alt), "%s%s", k_Ps5AssetRoot, rel);
-    if (__real_stat(alt, &st) == 0)
+    while (path[0] == '.' && path[1] == '/')
+        path += 2;
+    if (find_file(g_Ps5Root, path, buf, size) ||
+        find_file(other_root(), path, buf, size) ||
+        find_file(k_Ps5AssetRoot, path, buf, size))
+        return buf;
+    return fix(path, buf, size);
+}
+
+/* Stage copies under a unique sibling name. A failed read, full filesystem,
+ * or interrupted launch never leaves a partial file at the final path. */
+static int copy_missing(const char* src, const char* dst)
+{
+    static pthread_mutex_t publish_lock = PTHREAD_MUTEX_INITIALIZER;
+    char tmp[1040], block[16384];
+    struct stat st;
+    ssize_t got;
+    int out, ok = 0;
+    int n = snprintf(tmp, sizeof(tmp), "%s.sh-XXXXXX", dst);
+    if (n < 0 || (size_t)n >= sizeof(tmp))
+        return 0;
+    int in = __real_open(src, O_RDONLY);
+    if (in < 0)
+        return 0;
+    out = mkstemp(tmp);
+    if (out >= 0)
     {
-        snprintf(buf, size, "%s", alt);
+        while ((got = read(in, block, sizeof(block))) > 0)
         {
-            static int s_logged = 0;
-            if (s_logged < 12)
+            ssize_t pos = 0;
+            while (pos < got)
             {
-                s_logged++;
-                SH_DBG("[PATHS] fallback %s -> %s", rel, alt);
+                ssize_t written = write(out, block + pos, (size_t)(got - pos));
+                if (written <= 0)
+                    break;
+                pos += written;
             }
+            if (pos != got)
+                break;
         }
+        ok = close(out) == 0 && got == 0;
+        if (ok && link(tmp, dst) != 0)
+        {
+            /* Some title mounts deny hard links. The sibling rename is still
+             * atomic there. Preserve a destination that appeared meanwhile. */
+            pthread_mutex_lock(&publish_lock);
+            ok = __real_lstat(dst, &st) == 0;
+            if (!ok && errno == ENOENT)
+                ok = __real_rename(tmp, dst) == 0;
+            pthread_mutex_unlock(&publish_lock);
+        }
+        __real_unlink(tmp);
     }
-    return buf;
+    close(in);
+    return ok;
+}
+
+/* Memory-card writes open an existing card with rb+. Materialize its prior
+ * contents in the writable mount before the first such update. */
+static int prepare_update(const char* relative, const char* dst)
+{
+    struct stat st;
+    char old[1024];
+    if (!relative || relative[0] == '/' || __real_lstat(dst, &st) == 0 || errno != ENOENT)
+        return 1;
+    while (relative[0] == '.' && relative[1] == '/')
+        relative += 2;
+    return !find_file(other_root(), relative, old, sizeof(old)) || copy_missing(old, dst);
 }
 
 #define FIX(p) char p##_buf[1024]; p = fix(p, p##_buf, sizeof(p##_buf))
@@ -79,7 +151,10 @@ FILE* __wrap_fopen(const char* path, const char* mode)
         FIX_RO(path);
         return __real_fopen(path, mode);
     }
+    const char* relative = path;
     FIX(path);
+    if (mode && (mode[0] == 'a' || mode[0] == 'r') && !prepare_update(relative, path))
+        return NULL;
     return __real_fopen(path, mode);
 }
 
@@ -92,7 +167,10 @@ int __wrap_open(const char* path, int flags, ...)
         FIX_RO(path);
         return __real_open(path, flags, mode);
     }
+    const char* relative = path;
     FIX(path);
+    if (!(flags & (O_TRUNC | O_EXCL)) && !prepare_update(relative, path))
+        return -1;
     if (flags & O_CREAT)
     {
         va_list ap;
@@ -286,28 +364,26 @@ int __wrap_rename(const char* from, const char* to)
     return __real_rename(from, to);
 }
 
-/* The sandbox lets the game read files under /app0 but not list its directories (opendir gives
- * EPERM), and the language packs are found by listing gamedata/lang. So the assets that travel
- * with the title (assets/manifest.txt names every file) are copied under /data/SilentHill on
- * start when they are missing; whatever is already there is left alone, so it stays editable. */
+/* Some mounts permit reading a known /app0 file but refuse directory
+ * enumeration. Materialize the packaged manifest into the writable root so
+ * the engine can discover languages and other shipped resources. */
 void ps5_install_assets(void)
 {
     char  line[512];
     FILE* manifest;
 
-    __real_mkdir("/data/SilentHill", 0777);
+    if (__real_access(g_Ps5Root, W_OK) != 0)
+        return;
     manifest = __real_fopen("/app0/assets/manifest.txt", "r");
     if (!manifest)
         return;
 
     while (fgets(line, sizeof(line), manifest))
     {
-        char        src[640], dst[640];
+        char        src[640], legacy[640], dst[640];
         struct stat st;
         size_t      len = strlen(line);
         char*       slash;
-        FILE*       in;
-        FILE*       out;
 
         while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
             line[--len] = '\0';
@@ -326,20 +402,10 @@ void ps5_install_assets(void)
             *slash = '/';
         }
 
-        in = __real_fopen(src, "rb");
-        if (!in)
-            continue;
-        out = __real_fopen(dst, "wb");
-        if (out)
-        {
-            char   chunk[16384];
-            size_t got;
-
-            while ((got = fread(chunk, 1, sizeof(chunk), in)) > 0)
-                fwrite(chunk, 1, got, out);
-            fclose(out);
-        }
-        fclose(in);
+        /* A previous installation may contain the user's modified edition
+         * of a shipped file. Keep that version when populating this mount. */
+        const char* prior = find_file(other_root(), line, legacy, sizeof(legacy));
+        copy_missing(prior ? prior : src, dst);
     }
     fclose(manifest);
 }

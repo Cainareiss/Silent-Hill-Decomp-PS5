@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <SDL_scancode.h>
+#ifdef __PROSPERO__
+#include <SDL.h>
+#endif
 #include <SDL_keyboard.h>
 #include <SDL_version.h>
 #include <SDL_timer.h>
@@ -1027,6 +1030,91 @@ static void overlay_render_row(int rowIdx, const char* str)
         }
     }
 }
+
+#ifdef __PROSPERO__
+/* The PS5 SDL video driver has no OS message box. Reuse the console's built-in
+ * font so the instructions also work with an empty gamedata directory. */
+void DbgOverlay_ShowMissingDisc(void)
+{
+    static const char* const lines[] = {
+        "SILENT HILL", "",
+        "Imagem do disco nao encontrada.", "",
+        "Copie o arquivo .bin do seu disco para:",
+        "/data/SilentHill/gamedata/",
+        "ou para gamedata/ ao lado de eboot.bin.", "",
+        "Aperte um botao para sair."
+    };
+    SDL_Window* window = SDL_GL_GetCurrentWindow();
+    if (!window || !SDL_GL_GetCurrentContext())
+        return;
+
+    int width, height, textWidth = 0;
+    const int textHeight = SDL_arraysize(lines) * GLYPH_H;
+    memset(s_pixels, 0, sizeof(s_pixels[0]) * textHeight);
+    for (int i = 0; i < (int)SDL_arraysize(lines); ++i) {
+        overlay_render_row(i, lines[i]);
+        const int lineWidth = (int)strlen(lines[i]) * GLYPH_W;
+        if (lineWidth > textWidth) textWidth = lineWidth;
+    }
+
+    SDL_GL_GetDrawableSize(window, &width, &height);
+    int scale = width / (textWidth + 8 * GLYPH_W);
+    if (scale > height / (textHeight + 4 * GLYPH_H))
+        scale = height / (textHeight + 4 * GLYPH_H);
+    if (scale < 1) scale = 1;
+    const int left = (width - scale * textWidth) / 2;
+    const int bottom = (height - scale * textHeight) / 2;
+
+    GLuint texture, framebuffer;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, TEX_W);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, textWidth, textHeight, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, s_pixels);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, texture, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBlitFramebuffer(0, 0, textWidth, textHeight, left, bottom + scale * textHeight,
+                      left + scale * textWidth, bottom, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    SDL_GL_SwapWindow(window);
+    glDeleteFramebuffers(1, &framebuffer);
+    glDeleteTextures(1, &texture);
+
+    /* Open the raw joystick even if the game's controller mapping is absent.
+     * Ignore the button used to launch the title until it is released. */
+    SDL_InitSubSystem(SDL_INIT_JOYSTICK);
+    SDL_Joystick* pad = SDL_NumJoysticks() > 0 ? SDL_JoystickOpen(0) : NULL;
+    SDL_Event event;
+    SDL_PumpEvents();
+    SDL_FlushEvents(SDL_JOYBUTTONDOWN, SDL_JOYBUTTONUP);
+    SDL_FlushEvent(SDL_CONTROLLERBUTTONDOWN);
+    for (;;) {
+        if (!SDL_WaitEventTimeout(&event, 100)) continue;
+        if (event.type == SDL_JOYDEVICEADDED && !pad)
+            pad = SDL_JoystickOpen(event.jdevice.which);
+        if (event.type == SDL_JOYDEVICEREMOVED && pad &&
+            event.jdevice.which == SDL_JoystickInstanceID(pad)) {
+            SDL_JoystickClose(pad);
+            pad = NULL;
+        }
+        if (event.type == SDL_JOYBUTTONDOWN || event.type == SDL_CONTROLLERBUTTONDOWN ||
+            event.type == SDL_KEYDOWN || event.type == SDL_QUIT ||
+            (event.type == SDL_WINDOWEVENT && event.window.event == SDL_WINDOWEVENT_CLOSE))
+            break;
+    }
+    if (pad) SDL_JoystickClose(pad);
+}
+#endif
 
 static void overlay_update_texture(void)
 {
