@@ -128,14 +128,16 @@ Mantenha seus saves e sua imagem de disco ao trocar de versão.
 
 Copie a pasta extraída para o mesmo local de aplicativos em pasta que você já
 usa no console. Deixe apenas uma cópia do mesmo Title ID nos locais monitorados.
-A versão 01.000.004 verifica se o disco está disponível antes de abrir o
+A versão 01.000.006 verifica se o disco está disponível antes de abrir o
 renderizador 3D. Se a pasta estiver vazia, o aplicativo usa a saída de vídeo
 do console para exibir as instruções. Para voltar ao menu, feche o aplicativo
 pelo botão PS. Copie o `.bin` e abra o jogo novamente.
 
-O arquivo `boot.log`, na área de dados escolhida, registra a detecção do
-disco e as etapas de inicialização. Se o console voltar ao menu com erro,
-guarde esse arquivo antes de abrir o aplicativo outra vez.
+O arquivo `boot.log` é recriado a cada abertura e começa com `Silent Hill r6`.
+O diagnóstico registra as pastas consultadas e o caminho do disco encontrado.
+Se o console tiver dificuldade em listar a pasta, use o nome `disc.bin`
+para a imagem BIN de setores de 2352 bytes do seu disco. O título tenta abrir
+esse nome diretamente e lê a região do arquivo.
 
 ## Validação no console
 

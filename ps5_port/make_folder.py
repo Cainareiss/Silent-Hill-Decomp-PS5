@@ -160,7 +160,7 @@ def main():
     param["titleId"] = TITLE_ID
     param["conceptId"] = TITLE_ID[4:]
     param["contentId"] = f"UP9000-{TITLE_ID}_00-SILENTHILLPS5000"
-    param["contentVersion"] = "01.000.004"
+    param["contentVersion"] = "01.000.006"
     param["localizedParameters"]["en-US"]["titleName"] = TITLE_NAME
     hfr_flags = 0x80040
     param["attribute3"] = (int(param.get("attribute3", 0)) & ~hfr_flags) | (hfr_flags if DISPLAY_FPS == 120 else 0)

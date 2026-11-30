@@ -543,6 +543,9 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
     int  i;
     DIR* dir;
 
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", gameDataDir);
+#endif
     /* Config `disc_image` (launcher Disc dropdown): an exact filename beats
      * every auto rule — this is how fan-translated / modified images get
      * selected over the vanilla name-priority order. Region still comes from
@@ -576,6 +579,7 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
                     g_PcConfig.discImage);
         }
     }
+
 
     /* Config `region` (launcher Region dropdown): when several discs are in
      * gamedata/, prefer the chosen one instead of the fixed USA-first rule.
@@ -685,6 +689,16 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
         }
     }
 
+#ifdef __PROSPERO__
+    /* A fixed filename also works on title mounts that cannot list a directory. */
+    snprintf(path, sizeof(path), "%s/disc.bin", gameDataDir);
+    int directRegion = Pc_DetectRegionFromBin(path);
+    if (directRegion >= Region_USA && directRegion <= Region_JPN) {
+        snprintf(g_GameDiscPath, sizeof(g_GameDiscPath), "%s", path);
+        s_DiscRegion = (e_GameRegion)directRegion;
+        return g_GameDiscPath;
+    }
+#endif
     return NULL;
 }
 
@@ -884,6 +898,7 @@ int main(int argc, char* argv[])
         ps5_show_startup_screen(PS5_STARTUP_NO_DISC);
     }
     ps5_boot_stage("a", "Game disc located");
+    ps5_boot_stage("a", g_GameDiscPath);
     /* No language in the config yet: follow the console's. */
     if (g_PcConfig.languageCode[0] == '\0')
     {

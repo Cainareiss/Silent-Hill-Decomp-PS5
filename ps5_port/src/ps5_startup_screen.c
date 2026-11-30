@@ -5,10 +5,13 @@
  */
 #include "ps5_startup_screen.h"
 #include "pc_font8x8.h"
+#include <errno.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 void ps5_boot_stage(const char* mode, const char* stage);
 
@@ -25,6 +28,8 @@ void sceVideoOutSetBufferAttribute2(struct VideoAttribute* attribute, uint64_t f
 int sceVideoOutRegisterBuffers2(int handle, int set, int start, struct VideoBuffer* buffers,
     int count, struct VideoAttribute* attribute, int category, void* option);
 int sceVideoOutSubmitFlip(int handle, int buffer, unsigned mode, int64_t argument);
+int sceVideoOutWaitVblank(int handle);
+int sceVideoOutGetFlipStatus(int handle, void* status);
 size_t sceKernelGetDirectMemorySize(void);
 int sceKernelAllocateDirectMemory(int64_t first, int64_t last, size_t length, size_t alignment,
     int memory_type, int64_t* physical);
@@ -83,22 +88,50 @@ static void log_result(const char* operation, int result)
     ps5_boot_stage("a", text);
 }
 
-static int present(enum Ps5StartupIssue issue)
+/* The PS5 renderer's VideoOut status record has the submitted flip argument
+ * at offset 24. Use its 128-byte buffer, and compare our own unique marker. */
+static const int64_t frame_marker = INT64_C(0x53480006);
+
+static void check_flip(int handle)
 {
-    struct VideoAttribute attribute = {{0}};
-    struct VideoBuffer buffers[BufferCount] = {0};
+    uint64_t status[16] = {0};
+    for (unsigned frame = 0; frame < 8; ++frame) {
+        int blank = sceVideoOutWaitVblank(handle);
+        if (frame == 0 || blank != 0)
+            log_result("wait vblank", blank);
+        int result = sceVideoOutGetFlipStatus(handle, status);
+        if (result != 0) {
+            log_result("flip status unavailable", result);
+            return;
+        }
+        if (status[3] == (uint64_t)frame_marker) {
+            ps5_boot_stage("a", "Native diagnostic flip confirmed by VideoOut");
+            return;
+        }
+        if (blank != 0)
+            break;
+    }
+    ps5_boot_stage("a", "Native diagnostic flip unconfirmed; retaining buffers");
+}
+
+static void present(enum Ps5StartupIssue issue)
+{
+    /* VideoOut owns the registration until the shell closes this title. Keep
+     * the API descriptors and the mapped scanout memory alive together. */
+    static struct VideoAttribute attribute;
+    static struct VideoBuffer buffers[BufferCount];
     void* mapped = NULL;
     int64_t physical = 0;
 
     sceSystemServiceHideSplashScreen();
     int video = sceVideoOutOpen(0xff, 0, 0, NULL);
-    if (video < 0) { log_result("open", video); return 0; }
+    if (video < 0) { log_result("open", video); return; }
     size_t pool = sceKernelGetDirectMemorySize();
-    if (pool < TotalBytes) { ps5_boot_stage("a", "Diagnostic: insufficient display memory"); return 0; }
+    if (pool < TotalBytes) { ps5_boot_stage("a", "Diagnostic: insufficient display memory"); return; }
     int result = sceKernelAllocateDirectMemory(0, (int64_t)pool, TotalBytes, Alignment, 3, &physical);
-    if (result < 0) { log_result("allocate", result); return 0; }
+    if (result < 0) { log_result("allocate", result); return; }
     result = sceKernelMapDirectMemory(&mapped, TotalBytes, 0x33, 0, physical, Alignment);
-    if (result < 0 || !mapped) { log_result("map", result); return 0; }
+    if (result < 0 || !mapped) { log_result("map", result); return; }
 
     buffers[0].pixels = mapped;
     buffers[1].pixels = (unsigned char*)mapped + FrameBytes;
@@ -111,10 +144,50 @@ static int present(enum Ps5StartupIssue issue)
     sceVideoOutSetFlipRate(video, 0);
     sceVideoOutSetBufferAttribute2(&attribute, UINT64_C(0x8000000022000000), 0, Width, Height, 0, 0, 0);
     result = sceVideoOutRegisterBuffers2(video, 0, 0, buffers, BufferCount, &attribute, 0, NULL);
-    if (result < 0) { log_result("register buffers", result); return 0; }
-    result = sceVideoOutSubmitFlip(video, 0, 1, 1);
-    if (result < 0) { log_result("flip", result); return 0; }
-    return 1;
+    if (result < 0) { log_result("register buffers", result); return; }
+    result = sceVideoOutSubmitFlip(video, 0, 1, frame_marker);
+    if (result < 0) { log_result("flip", result); return; }
+    ps5_boot_stage("a", "Native diagnostic frame submitted; waiting for vblank");
+    check_flip(video);
+}
+
+static _Noreturn void wait_for_close(void)
+{
+    const struct timespec delay = {0, 250000000};
+    int use_kernel_sleep = 0;
+    int first_wake = 1;
+    ps5_boot_stage("a", "Entering diagnostic idle; waiting for Close Game");
+    for (;;) {
+        if (!use_kernel_sleep) {
+            if (nanosleep(&delay, NULL) < 0) {
+                int error = errno;
+                if (error == EINTR)
+                    continue;
+                log_result("nanosleep errno", error);
+                use_kernel_sleep = 1;
+                continue;
+            }
+        } else {
+            int result = sceKernelUsleep(250000);
+            if (result != 0) {
+                log_result("fallback sleep", result);
+                break;
+            }
+        }
+        if (first_wake) {
+            ps5_boot_stage("a", "Diagnostic idle: first wake completed; waiting for Close Game");
+            first_wake = 0;
+        }
+    }
+
+    /* Both timers failed. Sleep on a never-signalled condition: the PS menu
+     * can still terminate the process. No frame resubmissions are required. */
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static pthread_cond_t idle = PTHREAD_COND_INITIALIZER;
+    ps5_boot_stage("a", "Diagnostic idle: timers unavailable; awaiting Close Game");
+    pthread_mutex_lock(&lock);
+    for (;;)
+        pthread_cond_wait(&idle, &lock);
 }
 
 _Noreturn void ps5_show_startup_screen(enum Ps5StartupIssue issue)
@@ -129,10 +202,6 @@ _Noreturn void ps5_show_startup_screen(enum Ps5StartupIssue issue)
     int result = sceKernelSendNotificationRequest(0, &request, sizeof(request), 0);
     log_result("system notification", result);
     ps5_boot_stage("a", "Opening native diagnostic video");
-    if (present(issue))
-        ps5_boot_stage("a", "Native diagnostic frame submitted; waiting for Close Game");
-    /* The shell handles Close Game. No input device or graphics calls are
-     * needed to hold the static frame, including while a controller reconnects. */
-    for (;;)
-        sceKernelUsleep(1000000);
+    present(issue);
+    wait_for_close();
 }
