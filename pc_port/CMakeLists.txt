@@ -191,7 +191,8 @@ if(SH_PS5)
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_stubs.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_paths.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_exit.c"
-        "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_main.c")
+        "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_main.c"
+        "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_startup_screen.c")
     list(FILTER PC_PORT_SOURCES EXCLUDE REGEX "/fmv/ReadAVI\\.cpp$")
     list(APPEND PC_PORT_SOURCES "${CMAKE_SOURCE_DIR}/../ps5_port/src/fmv_shim/ReadAVI_ps5.cpp")
     set_source_files_properties("${CMAKE_SOURCE_DIR}/src/fmv/fmv_player.cpp" PROPERTIES COMPILE_OPTIONS "-fexceptions")

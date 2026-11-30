@@ -13,6 +13,7 @@
 #include <dirent.h>
 #ifdef __PROSPERO__
 #include <sys/stat.h>
+#include "ps5_startup_screen.h"
 #include <unistd.h>
 #include "dbg_overlay.h"
 void ps5_boot_stage(const char* mode, const char* stage);
@@ -318,6 +319,7 @@ unsigned int PcPort_FileTableStartSector(int fileIdx)
  * offsets are chosen here from whichever disc is present. */
 static char g_GameDiscPath[1024] = { 0 };
 static int  g_DiscResolved       = 0;
+static e_GameRegion s_DiscRegion = Region_USA;
 static u32  s_JpnOverlayLinkBase = 0x800CBBD0u;
 
 u32 PcPort_GetJpnOverlayLinkBase(void)
@@ -559,7 +561,7 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
             if (probed >= Region_USA && probed <= Region_JPN)
             {
                 snprintf(g_GameDiscPath, sizeof(g_GameDiscPath), "%s", path);
-                Pc_ApplyDiscRegion(g_GameDiscPath, (e_GameRegion)probed);
+                s_DiscRegion = (e_GameRegion)probed;
                 SH_LOG("Disc: %s (region %s, by config disc_image)", g_PcConfig.discImage,
                        probed == Region_EUR ? "EUR/PAL"
                      : probed == Region_JPN ? "NTSC-J"  : "USA");
@@ -607,6 +609,19 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
                      * The name's region is only the fallback for odd rips. */
                     int probed = Pc_DetectRegionFromBin(path);
 
+#ifdef __PROSPERO__
+                    /* A familiar filename can also be an empty or partial
+                     * transfer. Allow unusual boot names on a genuine raw CD. */
+                    if (probed < 0) {
+                        unsigned char descriptor[6];
+                        if (fseek(f, 16L * 2352 + 24, SEEK_SET) != 0 ||
+                            fread(descriptor, 1, sizeof(descriptor), f) != sizeof(descriptor) ||
+                            memcmp(descriptor, "\x01" "CD001", sizeof(descriptor)) != 0) {
+                            fclose(f);
+                            continue;
+                        }
+                    }
+#endif
                     fclose(f);
                     if (probed < 0)
                         probed = s_known[i].region;
@@ -614,7 +629,7 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
                         continue;
 
                     snprintf(g_GameDiscPath, sizeof(g_GameDiscPath), "%s", path);
-                    Pc_ApplyDiscRegion(g_GameDiscPath, (e_GameRegion)probed);
+                    s_DiscRegion = (e_GameRegion)probed;
                     SH_LOG("Disc: %s (region %s%s)", s_known[i].name,
                            probed == Region_EUR ? "EUR/PAL"
                          : probed == Region_JPN ? "NTSC-J"  : "USA",
@@ -659,7 +674,7 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
                 if (use >= 0)
                 {
                     snprintf(g_GameDiscPath, sizeof(g_GameDiscPath), "%s", regionPath[use]);
-                    Pc_ApplyDiscRegion(g_GameDiscPath, (e_GameRegion)use);
+                    s_DiscRegion = (e_GameRegion)use;
                     SH_LOG("Disc autodetected: %s (region %s%s)", g_GameDiscPath,
                            use == Region_EUR ? "EUR/PAL"
                          : use == Region_JPN ? "NTSC-J"  : "USA",
@@ -673,23 +688,32 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
     return NULL;
 }
 
+/* Locating an image needs only ordinary file access. Keep region-table and
+ * executable loading in their original phase of game initialization. */
+static int PcPort_LocateGameDisc(void)
+{
+    if (g_GameDiscPath[0] || PcPort_FindGameDisc(g_GameDataPath))
+        return 1;
+#ifdef __PROSPERO__
+    if (strcmp(g_Ps5Root, "/data/SilentHill/") != 0 &&
+        PcPort_FindGameDisc("/data/SilentHill/gamedata"))
+        return 1;
+    if (PcPort_FindGameDisc("/app0/gamedata"))
+        return 1;
+#endif
+    return 0;
+}
+
 const char* PcPort_GetGameDiscPath(void)
 {
     if (g_DiscResolved)
         return g_GameDiscPath;
     g_DiscResolved = 1;
-    if (PcPort_FindGameDisc(g_GameDataPath))
+    if (PcPort_LocateGameDisc())
+    {
+        Pc_ApplyDiscRegion(g_GameDiscPath, s_DiscRegion);
         return g_GameDiscPath;
-#ifdef __PROSPERO__
-    /* Saved user data can remain readable even if writes need /download0. */
-    if (strcmp(g_Ps5Root, "/data/SilentHill/") != 0 &&
-        PcPort_FindGameDisc("/data/SilentHill/gamedata"))
-        return g_GameDiscPath;
-    /* A folder build can carry the player's own disc beside the executable. */
-    if (PcPort_FindGameDisc("/app0/gamedata"))
-        return g_GameDiscPath;
-#endif
-
+    }
     Fs_InitFileTableForRegion(Region_USA); /* keep g_FileTable populated even with no disc */
     g_GameDiscPath[0] = '\0';
     SH_WARN("No Silent Hill disc image (.bin) found in %s", g_GameDataPath);
@@ -854,6 +878,12 @@ int main(int argc, char* argv[])
     /* Load config file */
     PcConfig_Load("config.cfg");
 #ifdef __PROSPERO__
+    ps5_boot_stage("a", "Checking game disc before renderer");
+    if (!PcPort_LocateGameDisc()) {
+        ps5_boot_stage("a", "No Silent Hill disc image in gamedata; opening native screen");
+        ps5_show_startup_screen(PS5_STARTUP_NO_DISC);
+    }
+    ps5_boot_stage("a", "Game disc located");
     /* No language in the config yet: follow the console's. */
     if (g_PcConfig.languageCode[0] == '\0')
     {
@@ -1249,14 +1279,15 @@ int main(int argc, char* argv[])
 #ifdef __PROSPERO__
     /* PsyX_Initialise has no return value and tears down its window on error.
      * Stop before the first GL function-pointer call if setup failed. */
-    if (!SDL_GL_GetCurrentWindow() || !SDL_GL_GetCurrentContext() || !glad_glGetString) {
-        char message[256];
-        const char* detail = SDL_GetError();
+    const char* failure = PsyX_GetBootFailure();
+    if (*failure || !SDL_GL_GetCurrentWindow() || !SDL_GL_GetCurrentContext() || !glad_glGetString) {
+        char message[320];
+        const char* detail = *failure ? failure : SDL_GetError();
         snprintf(message, sizeof(message), "Renderer failed to initialize%s%s",
                  detail && detail[0] ? ": " : "", detail ? detail : "");
         ps5_boot_stage("a", message);
         SH_WARN("%s", message);
-        return 1;
+        ps5_show_startup_screen(PS5_STARTUP_RENDERER_FAILURE);
     }
     ps5_boot_stage("a", "Renderer initialized");
 #endif

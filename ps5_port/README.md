@@ -100,8 +100,8 @@ Todos os seis perfis:
 ```
 
 Os pacotes ficam em `dist/<perfil>/SilentHill-PS5-<perfil>-<TITLE_ID>.zip`.
-O heap do título é de 1 GiB, a pilha principal de 32 MiB e OpenAL é obrigatório;
-o antigo backend silencioso não participa do build.
+O heap do título é de 1 GiB. O jogo inicializa o vídeo na thread principal
+do aplicativo e usa OpenAL para áudio.
 
 O ZIP contém a pasta pronta para copiar. Para quem usa imagens exFAT, o
 empacotador também gera esse formato a partir da pasta:
@@ -128,9 +128,14 @@ Mantenha seus saves e sua imagem de disco ao trocar de versão.
 
 Copie a pasta extraída para o mesmo local de aplicativos em pasta que você já
 usa no console. Deixe apenas uma cópia do mesmo Title ID nos locais monitorados.
-A versão 01.000.003 registra a entrada em `main` no arquivo `boot.log` da área
-de dados escolhida. Esse arquivo ajuda a distinguir falha de carregamento
-de uma falha posterior durante a inicialização do jogo.
+A versão 01.000.004 verifica se o disco está disponível antes de abrir o
+renderizador 3D. Se a pasta estiver vazia, o aplicativo usa a saída de vídeo
+do console para exibir as instruções. Para voltar ao menu, feche o aplicativo
+pelo botão PS. Copie o `.bin` e abra o jogo novamente.
+
+O arquivo `boot.log`, na área de dados escolhida, registra a detecção do
+disco e as etapas de inicialização. Se o console voltar ao menu com erro,
+guarde esse arquivo antes de abrir o aplicativo outra vez.
 
 ## Validação no console
 

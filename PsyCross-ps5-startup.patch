@@ -1,0 +1,461 @@
+diff --git a/include/PsyX/PsyX_public.h b/include/PsyX/PsyX_public.h
+index b393a9aef7e8ef7678824280fbfbadcac79a706a..5c881aad3cd2ebcf7a9fe2832020eca4a1ee0506 100644
+--- a/include/PsyX/PsyX_public.h
++++ b/include/PsyX/PsyX_public.h
+@@ -238,6 +238,9 @@ extern void PsyX_Log_SetStream(FILE* stream);
+ 
+ /* Usually called at the beginning of main function */
+ extern void PsyX_Initialise(char* windowName, int screenWidth, int screenHeight, int fullscreen);
++#ifdef __PROSPERO__
++extern const char* PsyX_GetBootFailure(void);
++#endif
+ 
+ /* Cleans all resources and closes open instances */
+ extern void PsyX_Shutdown(void);
+diff --git a/src/PsyX_main.cpp b/src/PsyX_main.cpp
+index 24858b1a126a8b96b487d9aa49483f7d4bec0dd6..4281ff09c05e040569a7f1ebff502ee140b11fba 100644
+--- a/src/PsyX_main.cpp
++++ b/src/PsyX_main.cpp
+@@ -366,18 +366,23 @@ static int PsyX_Sys_InitialiseCore()
+ 	Util_InitHPCTimer(&g_vblTimer);
+ #else
+ 
+-	g_intrThread = SDL_CreateThread(intrThreadMain, "psyX_intr", NULL);
+-
+-	if (NULL == g_intrThread)
++	/* The worker uses this mutex as soon as it reaches its first vblank. */
++	g_intrMutex = SDL_CreateMutex();
++	if (!g_intrMutex)
+ 	{
+-		eprinterr("SDL_CreateThread failed: %s\n", SDL_GetError());
++		PsyX_BootSdlError("SDL_CreateMutex(vblank) failed");
++		eprinterr("SDL_CreateMutex failed: %s\n", SDL_GetError());
+ 		return 0;
+ 	}
+-	
+-	g_intrMutex = SDL_CreateMutex();
+-	if (NULL == g_intrMutex)
++
++	g_stopIntrThread = 0;
++	g_intrThread = SDL_CreateThread(intrThreadMain, "psyX_intr", NULL);
++	if (!g_intrThread)
+ 	{
+-		eprinterr("SDL_CreateMutex failed: %s\n", SDL_GetError());
++		PsyX_BootSdlError("SDL_CreateThread(vblank) failed");
++		SDL_DestroyMutex(g_intrMutex);
++		g_intrMutex = NULL;
++		eprinterr("SDL_CreateThread failed: %s\n", SDL_GetError());
+ 		return 0;
+ 	}
+ #endif
+@@ -560,6 +565,9 @@ static volatile int g_psyxNormalExit = 0;
+  * fclose the host's handle at shutdown — doing so left the host's stdio
+  * FILE* dangling for any logging that ran after PsyX_Shutdown. */
+ static int g_logStreamExternal = 0;
++#ifdef __PROSPERO__
++static bool g_ps5GlResourcesReady = false;
++#endif
+ 
+ void PsyX_Log_SetStream(FILE* stream)
+ {
+@@ -719,9 +727,8 @@ void Spew_ConDebugSpew(SpewType_t type, char* text)
+ 
+ void PrintMessageToOutput(SpewType_t spewtype, char const* pMsgFormat, va_list args)
+ {
+-	static char pTempBuffer[4096];
+-	int len = 0;
+-	vsprintf(&pTempBuffer[len], pMsgFormat, args);
++	char pTempBuffer[4096];
++	vsnprintf(pTempBuffer, sizeof(pTempBuffer), pMsgFormat, args);
+ 
+ #ifdef WIN32
+ 	Spew_ConDebugSpew(spewtype, pTempBuffer);
+@@ -751,11 +758,11 @@ void PrintMessageToOutput(SpewType_t spewtype, char const* pMsgFormat, va_list a
+ 		}, pTempBuffer);
+ 	}
+ #else
+-	printf(pTempBuffer);
++	fputs(pTempBuffer, stdout);
+ #endif
+ 
+ 	if(g_logStream)
+-		fprintf(g_logStream, pTempBuffer);
++		fputs(pTempBuffer, g_logStream);
+ }
+ 
+ void PsyX_Log(const char* fmt, ...)
+@@ -825,15 +832,41 @@ static void sh_terminate_handler()
+ 	abort();
+ }
+ 
++#ifdef __PROSPERO__
++static char g_ps5BootFailure[384];
++const char* PsyX_GetBootFailure(void)
++{
++	return g_ps5BootFailure;
++}
++
++extern "C" void PsyX_BootSdlError(const char* operation)
++{
++	const char* detail = SDL_GetError();
++	snprintf(g_ps5BootFailure, sizeof(g_ps5BootFailure), "%s: %s", operation,
++	         detail && *detail ? detail : "no SDL error reported");
++	PSYX_BOOT_STAGE(g_ps5BootFailure);
++}
++#endif
++
++static void PsyX_AbortInit()
++{
++	PsyX_Shutdown();
++#ifdef __PROSPERO__
++	if (g_ps5BootFailure[0]) SDL_SetError("%s", g_ps5BootFailure);
++#endif
++}
++
+ void PsyX_Initialise(char* appName, int width, int height, int fullscreen)
+ {
+ 	char windowNameStr[128];
+ 
+ 	g_appNameStr = appName;
+ 
++	PSYX_BOOT_STAGE("PsyCross entry");
+ 	std::set_terminate(sh_terminate_handler);
+ 	InstallExceptionHandler();
+ 
++	PSYX_BOOT_STAGE("PsyCross logging");
+ 	PsyX_Log_Initialise();
+ 	PsyX_GetWindowName(windowNameStr);
+ 
+@@ -853,36 +886,60 @@ void PsyX_Initialise(char* appName, int width, int height, int fullscreen)
+ 	SDL_SetHint(SDL_HINT_EMSCRIPTEN_ASYNCIFY, "0");
+ #endif
+ 	
++#ifdef __PROSPERO__
++	g_ps5BootFailure[0] = '\0';
++	/* SDL normally installs terminal SIGINT/SIGTERM handlers. This title
++	 * exits through the SDL event loop and the platform lifecycle. */
++	PSYX_BOOT_STAGE("SDL event initialization");
++	SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
++	if (SDL_Init(SDL_INIT_EVENTS) != 0)
++	{
++		PsyX_BootSdlError("SDL_Init(EVENTS) failed");
++		PsyX_AbortInit();
++		return;
++	}
++	PSYX_BOOT_STAGE("SDL events ready; initializing video and EGL");
++	if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0)
++#else
+ 	if (SDL_Init(SDL_INIT_VIDEO) != 0)
++#endif
+ 	{
++		PsyX_BootSdlError("SDL_Init(VIDEO) failed");
+ 		eprinterr("Failed to initialise SDL\n");
+-		PsyX_Shutdown();
++		PsyX_AbortInit();
+ 		return;
+ 	}
+ 	
++	PSYX_BOOT_STAGE("SDL video ready; starting window");
+ 	if (!GR_InitialiseRender(windowNameStr, width, height, fullscreen))
+ 	{
+ 		eprinterr("Failed to Intialise Window\n");
+-		PsyX_Shutdown();
++		PsyX_AbortInit();
+ 		return;
+ 	}
+ 
+ 	PsyX_UpdateMouseConfinement();
+ 
++	PSYX_BOOT_STAGE("Starting vblank timer and thread");
+ 	if (!PsyX_Sys_InitialiseCore())
+ 	{
+ 		eprinterr("Failed to Intialise Psy-X Core.\n");
+-		PsyX_Shutdown();
++		PsyX_AbortInit();
+ 		return;
+ 	}
+ 
++	PSYX_BOOT_STAGE("Initializing PSX renderer");
+ 	if (!GR_InitialisePSX())
+ 	{
+ 		eprinterr("Failed to Intialise PSX.\n");
+-		PsyX_Shutdown();
++		PsyX_AbortInit();
+ 		return;
+ 	}
+ 
++#ifdef __PROSPERO__
++	g_ps5GlResourcesReady = true;
++#endif
++	PSYX_BOOT_STAGE("Initializing input");
+ 	PsyX_Sys_InitialiseInput();
+ 
+ 	// set shutdown function (PSX apps usualy don't exit)
+@@ -890,6 +947,7 @@ void PsyX_Initialise(char* appName, int width, int height, int fullscreen)
+ 
+ 	// disable cursor visibility
+ 	SDL_ShowCursor(0);
++	PSYX_BOOT_STAGE("PsyCross ready");
+ }
+ 
+ void PsyX_GetScreenSize(int* screenWidth, int* screenHeight)
+@@ -1546,7 +1604,11 @@ void PsyX_Shutdown()
+ 	 * benign teardown exception takes the clean _Exit(0) branch instead of the
+ 	 * FATAL+abort that scared users at the end of ending-map sessions. */
+ 	g_psyxNormalExit = 1;
++#ifdef __PROSPERO__
++	if (!g_window && !SDL_WasInit(SDL_INIT_EVENTS | SDL_INIT_VIDEO))
++#else
+ 	if (!g_window)
++#endif
+ 		return;
+ 
+ 	// quit vblank thread
+@@ -1558,15 +1620,30 @@ void PsyX_Shutdown()
+ 		SDL_WaitThread(g_intrThread, &returnValue);
+ 
+ 		SDL_DestroyMutex(g_intrMutex);
++		g_intrThread = NULL;
++		g_intrMutex = NULL;
+ 	}
+ 	SHUTDOWN_STAGE("vblank thread joined");
+ 
++#ifdef __PROSPERO__
++	/* The SDL adapter detaches EGL when its window is destroyed. Partial
++	 * startup may have a window but no context or no GL dispatch table. */
++	SDL_GLContext context = SDL_GL_GetCurrentContext();
++	if (context) {
++		if (g_ps5GlResourcesReady) GR_Shutdown();
++		SDL_GL_DeleteContext(context);
++	}
++	g_ps5GlResourcesReady = false;
++	if (g_window) SDL_DestroyWindow(g_window);
++	g_window = NULL;
++#else
+ 	SDL_DestroyWindow(g_window);
+ 	g_window = NULL;
+ 	SHUTDOWN_STAGE("window destroyed");
+ 
+ 	GR_Shutdown();
+ 	SHUTDOWN_STAGE("GR_Shutdown done");
++#endif
+ 
+ 	SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
+ 
+diff --git a/src/platform.h b/src/platform.h
+index 3f2ab2d27f5c6eaecf629cf4889fdbf28f4044a5..908a9371fe3082856dd0219807967390a167ff0e 100644
+--- a/src/platform.h
++++ b/src/platform.h
+@@ -29,6 +29,21 @@
+ 
+ #include "PsyX/PsyX_globals.h"
+ 
++#ifdef __PROSPERO__
++#ifdef __cplusplus
++extern "C" {
++#endif
++void ps5_boot_stage(const char* mode, const char* stage);
++void PsyX_BootSdlError(const char* operation);
++#ifdef __cplusplus
++}
++#endif
++#define PSYX_BOOT_STAGE(text) ps5_boot_stage("a", text)
++#else
++#define PSYX_BOOT_STAGE(text) ((void)0)
++#define PsyX_BootSdlError(operation) ((void)0)
++#endif
++
+ #if defined(__ANDROID__)
+ #   include <android/log.h>
+ #   define LOG_TAG_EMU "[PsyX] "
+diff --git a/src/render/PsyX_render.cpp b/src/render/PsyX_render.cpp
+index 1e5edbf7552b3b492553b304934425d93c974dcc..532572dfb51fc220315c12301f2ce151222b37a7 100644
+--- a/src/render/PsyX_render.cpp
++++ b/src/render/PsyX_render.cpp
+@@ -1486,6 +1486,11 @@ int GR_InitialiseGLContext(char* windowName, int fullscreen)
+ #endif
+ 
+ #if defined(__PROSPERO__)
++	/* Select the fixed SDL/EGL visual before creating its surface. This
++	 * driver accepts desktop core contexts starting at 3.3. */
++	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
++	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+ 	windowFlags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN;
+ #elif defined(__ANDROID__)
+ 	windowFlags |= SDL_WINDOW_FULLSCREEN;
+@@ -1517,6 +1522,7 @@ int GR_InitialiseGLContext(char* windowName, int fullscreen)
+ 
+ 	if (g_window == NULL)
+ 	{
++		PsyX_BootSdlError("SDL_CreateWindow failed");
+ 		eprinterr("Failed to initialise SDL window!\n");
+ 		return 0;
+ 	}
+@@ -1658,6 +1664,13 @@ int GR_InitialiseGLContext(char* windowName, int fullscreen)
+ 
+ 	if (!g_grIsGLES)
+ 	{
++#ifdef __PROSPERO__
++		PSYX_BOOT_STAGE("Window ready; creating OpenGL 3.3 core context");
++		if (!SDL_GL_CreateContext(g_window)) {
++			PsyX_BootSdlError("SDL_GL_CreateContext(3.3 core) failed");
++			return 0;
++		}
++#else
+ 		int major_version = 3;
+ 		int minor_version = 3;
+ 		int profile = SDL_GL_CONTEXT_PROFILE_CORE;
+@@ -1681,6 +1694,7 @@ int GR_InitialiseGLContext(char* windowName, int fullscreen)
+ 			eprinterr("Failed to initialise - OpenGL 3.x is not supported. Please update video drivers.\n");
+ 			return 0;
+ 		}
++#endif
+ 	}
+ #endif
+ 
+@@ -1780,10 +1794,33 @@ int GR_InitialiseGLExt()
+ 		? (GLADloadproc)PsyX_Angle_GetProcAddress
+ 		: (GLADloadproc)SDL_GL_GetProcAddress;
+ 
++	PSYX_BOOT_STAGE("Context ready; loading OpenGL entry points");
+ 	GLenum err = gladLoadGLLoader(loader);
+ 
+-	if (err == 0)
++	if (err == 0) {
++		PsyX_BootSdlError("OpenGL loader failed");
+ 		return 0;
++	}
++#ifdef __PROSPERO__
++	/* Optional compatibility commands can fail resolution on a core context.
++	 * Check the required startup groups before the first indirect call. */
++#define CHECK_BOOT_GL(name) do { if (!glad_##name) { \
++		SDL_SetError("Missing required OpenGL function %s", #name); \
++		PsyX_BootSdlError("OpenGL loader failed"); return 0; } } while (0)
++	CHECK_BOOT_GL(glGenTextures);
++	CHECK_BOOT_GL(glTexImage2D);
++	CHECK_BOOT_GL(glGenFramebuffers);
++	CHECK_BOOT_GL(glCheckFramebufferStatus);
++	CHECK_BOOT_GL(glBlitFramebuffer);
++	CHECK_BOOT_GL(glGenVertexArrays);
++	CHECK_BOOT_GL(glGenBuffers);
++	CHECK_BOOT_GL(glCreateShader);
++	CHECK_BOOT_GL(glCreateProgram);
++	CHECK_BOOT_GL(glLinkProgram);
++#undef CHECK_BOOT_GL
++	SDL_ClearError();
++#endif
++	PSYX_BOOT_STAGE("OpenGL entry points loaded");
+ 
+ 	/* This glad is generated as gl=3.1 + gles2=2.0, and the two loaders fill
+ 	 * disjoint-but-overlapping halves of the same pointer table. The desktop
+@@ -1819,14 +1856,27 @@ int GR_InitialiseGLExt()
+ 	if (g_grIsGLES && rend && strstr(rend, "ANGLE") == NULL)
+ 		eprintwarn("Backend '%s' expected ANGLE but got '%s'\n", PsyX_Backend_GetName(g_grActiveBackend), rend);
+ 
++	PSYX_BOOT_STAGE("Probing OpenGL capabilities");
+ 	GR_ProbeCapabilities();
+ 
+ 	/* Anisotropy is an extension on both desktop GL and ES; 0 means absent and
+ 	 * the hardware path simply never asks for it. */
+ 	{
+-		const char* exts = (const char*)glGetString(GL_EXTENSIONS);
+ 		s_glMaxAniso = 0.0f;
++#ifdef __PROSPERO__
++		GLint extensionCount = 0;
++		glGetIntegerv(GL_NUM_EXTENSIONS, &extensionCount);
++		bool anisotropy = false;
++		for (GLint i = 0; i < extensionCount && !anisotropy; ++i) {
++			const char* name = (const char*)glGetStringi(GL_EXTENSIONS, i);
++			anisotropy = name && (!strcmp(name, "GL_EXT_texture_filter_anisotropic") ||
++			                     !strcmp(name, "GL_ARB_texture_filter_anisotropic"));
++		}
++		if (anisotropy)
++#else
++		const char* exts = (const char*)glGetString(GL_EXTENSIONS);
+ 		if (exts && strstr(exts, "texture_filter_anisotropic"))
++#endif
+ 		{
+ 			glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &s_glMaxAniso);
+ 			eprintf("*Anisotropic filtering available, max %.0fx\n", s_glMaxAniso);
+@@ -1839,6 +1889,7 @@ int GR_InitialiseGLExt()
+ 	{
+ 		int realW = 0, realH = 0;
+ 		SDL_GetWindowSize(g_window, &realW, &realH);
++		PSYX_BOOT_STAGE("Creating presentation framebuffer");
+ 		GR_ApplyPresentSize(realW, realH);
+ 	}
+ 
+@@ -4001,8 +4052,11 @@ void GR_InitialisePSXShaders()
+ int GR_InitialisePSX()
+ {
+ 	SDL_memset(vram, 0, VRAM_WIDTH * VRAM_HEIGHT * sizeof(unsigned short));
++	PSYX_BOOT_STAGE("Creating PSX lookup textures");
+ 	GR_GenerateCommonTextures();
++	PSYX_BOOT_STAGE("Compiling PSX shaders");
+ 	GR_InitialisePSXShaders();
++	PSYX_BOOT_STAGE("Creating PSX framebuffers and vertex buffers");
+ 
+ #if USE_OPENGL
+ 	glDepthFunc(GL_LEQUAL);
+diff --git a/src/render/glad.c b/src/render/glad.c
+index b36d4648a15b9c19519b39e0f819c8dad438897b..2c2f06b2ca8bb5b0cd950d6f6cb3f3280ad6e51f 100644
+--- a/src/render/glad.c
++++ b/src/render/glad.c
+@@ -1646,9 +1646,25 @@ static void load_GL_KHR_debug(GLADloadproc load) {
+ 	glad_glGetPointervKHR = (PFNGLGETPOINTERVKHRPROC)load("glGetPointervKHR");
+ }
+ static int find_extensionsGL(void) {
++#ifdef __PROSPERO__
++	/* This is a desktop core context. The only generated optional group
++	 * is KHR_debug; query each borrowed string directly. */
++	GLint count = 0;
++	if (!glGetIntegerv || !glGetStringi) return 0;
++	glGetIntegerv(GL_NUM_EXTENSIONS, &count);
++	GLAD_GL_KHR_debug = 0;
++	for (GLint i = 0; i < count; ++i) {
++		const char *name = (const char *)glGetStringi(GL_EXTENSIONS, (GLuint)i);
++		if (name && strcmp(name, "GL_KHR_debug") == 0) {
++			GLAD_GL_KHR_debug = 1;
++			break;
++		}
++	}
++#else
+ 	if (!get_exts()) return 0;
+ 	GLAD_GL_KHR_debug = has_ext("GL_KHR_debug");
+ 	free_exts();
++#endif
+ 	return 1;
+ }
+ 
+@@ -1679,8 +1695,14 @@ static void find_coreGL(void) {
+         }
+     }
+ 
+-/* PR #18 */
+-#ifdef _MSC_VER
++/* A PS5 core context provides numeric version fields. Querying those also
++     * avoids tying the dispatch table to libc's formatted-input parser. */
++#ifdef __PROSPERO__
++    if (!glGetIntegerv) return;
++    major = minor = 0;
++    glGetIntegerv(GL_MAJOR_VERSION, &major);
++    glGetIntegerv(GL_MINOR_VERSION, &minor);
++#elif defined(_MSC_VER)
+     sscanf_s(version, "%d.%d", &major, &minor);
+ #else
+     sscanf(version, "%d.%d", &major, &minor);
+@@ -1709,7 +1731,13 @@ int gladLoadGLLoader(GLADloadproc load) {
+ 	glGetString = (PFNGLGETSTRINGPROC)load("glGetString");
+ 	if(glGetString == NULL) return 0;
+ 	if(glGetString(GL_VERSION) == NULL) return 0;
++#ifdef __PROSPERO__
++	glGetIntegerv = (PFNGLGETINTEGERVPROC)load("glGetIntegerv");
++#endif
+ 	find_coreGL();
++#ifdef __PROSPERO__
++	if (GLVersion.major < 3 || (GLVersion.major == 3 && GLVersion.minor < 3)) return 0;
++#endif
+ 	load_GL_VERSION_1_0(load);
+ 	load_GL_VERSION_1_1(load);
+ 	load_GL_VERSION_1_2(load);

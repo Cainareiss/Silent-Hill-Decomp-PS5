@@ -4,19 +4,38 @@ set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd -- "$here/.." && pwd)
 psycross=$repo/pc_port/PsyCross
-patch=$repo/PsyCross-ps5-port.patch
+base=$repo/PsyCross-ps5-port.patch
+startup=$repo/PsyCross-ps5-startup.patch
 
 if [[ ! -f $psycross/CMakeLists.txt ]]; then
     echo "PsyCross submodule is missing; run: git submodule update --init --recursive" >&2
     exit 2
 fi
 
-if git -C "$psycross" apply --reverse --check "$patch" >/dev/null 2>&1; then
-    echo "PsyCross PS5 patch already applied"
-elif git -C "$psycross" apply --check "$patch"; then
-    git -C "$psycross" apply "$patch"
-    echo "Applied PsyCross PS5 patch"
+# Compose both revisions against the pinned commit in an isolated index. Git
+# can then check and apply the complete change to a pristine tree atomically,
+# even when both patches edit the same hunk. Leave the developer's index alone.
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+pinned=$(git -C "$repo" rev-parse HEAD:pc_port/PsyCross)
+(
+    export GIT_INDEX_FILE="$tmp/index"
+    git -C "$psycross" read-tree "$pinned"
+    git -C "$psycross" apply --cached "$base"
+    git -C "$psycross" apply --cached "$startup"
+    git -C "$psycross" diff --no-ext-diff --binary --cached "$pinned" > "$tmp/complete.patch"
+)
+
+if git -C "$psycross" apply --reverse --check "$tmp/complete.patch" >/dev/null 2>&1; then
+    echo "PsyCross PS5 patches already applied"
+elif git -C "$psycross" apply --reverse --check "$base" >/dev/null 2>&1; then
+    git -C "$psycross" apply --check "$startup"
+    git -C "$psycross" apply "$startup"
+    echo "Upgraded PsyCross PS5 startup"
+elif git -C "$psycross" apply --check "$tmp/complete.patch"; then
+    git -C "$psycross" apply "$tmp/complete.patch"
+    echo "Applied PsyCross PS5 patches"
 else
-    echo "PsyCross is neither pristine nor compatible with the pinned PS5 patch" >&2
+    echo "PsyCross source conflicts with the pinned PS5 patches" >&2
     exit 2
 fi
