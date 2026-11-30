@@ -13,7 +13,7 @@ index b393a9a..5c881aa 100644
  /* Cleans all resources and closes open instances */
  extern void PsyX_Shutdown(void);
 diff --git a/src/PsyX_main.cpp b/src/PsyX_main.cpp
-index 24858b1..4281ff0 100644
+index 24858b1..bdf74f1 100644
 --- a/src/PsyX_main.cpp
 +++ b/src/PsyX_main.cpp
 @@ -366,18 +366,23 @@ static int PsyX_Sys_InitialiseCore()
@@ -199,7 +199,53 @@ index 24858b1..4281ff0 100644
  }
  
  void PsyX_GetScreenSize(int* screenWidth, int* screenHeight)
-@@ -1546,7 +1604,11 @@ void PsyX_Shutdown()
+@@ -1137,6 +1195,7 @@ extern "C" void GR_FrameInterp_Pump(void);
+ 
+ void PsyX_EndScene()
+ {
++	PSYX_BOOT_STAGE("EndScene: entered");
+ 	if (!begin_scene_flag)
+ 		return;
+ 
+@@ -1150,7 +1209,9 @@ void PsyX_EndScene()
+ 
+ 	PGXP_CoverageTick();
+ 
++	PSYX_BOOT_STAGE("EndScene: before GR_EndScene");
+ 	GR_EndScene();
++	PSYX_BOOT_STAGE("EndScene: after GR_EndScene");
+ 
+ #ifndef PSYX_SKIP_FRAMEBUFFER_STORE
+ 	/* The naive whole-display-rect store. Disabled for Silent Hill: the PC libgs
+@@ -1166,6 +1227,7 @@ void PsyX_EndScene()
+ 	 * overlays. No-op until GsDefDispBuff2 reports the buffer origins, and
+ 	 * honours the g_PsxSkipFramebufferStore per-frame opt-out. */
+ 	GR_StoreFrameBufferPsx();
++	PSYX_BOOT_STAGE("EndScene: after PSX framebuffer store");
+ 
+ 	/* PC port: g_PsxSkipFramebufferStore is a per-frame opt-out — the game must
+ 	 * re-set it each tick during a TIM-protect screen (e.g. paper-map pickup). */
+@@ -1176,7 +1238,9 @@ void PsyX_EndScene()
+ 	{
+ 		extern void GR_CaptureLastFrame(void);
+ 		GR_CaptureLastFrame();
++		PSYX_BOOT_STAGE("EndScene: after capture last frame");
+ 		GR_VoidProbeScene();
++		PSYX_BOOT_STAGE("EndScene: after void probe");
+ 	}
+ 
+ 	/* PC port: draw overlays that must NOT be baked into the freeze-frame (the dev
+@@ -1203,7 +1267,9 @@ void PsyX_EndScene()
+ 		GR_PostProcess();
+ 	}
+ 
++	PSYX_BOOT_STAGE("EndScene: before swap window");
+ 	GR_SwapWindow();
++	PSYX_BOOT_STAGE("EndScene: after swap window");
+ }
+ 
+ #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
+@@ -1546,7 +1612,11 @@ void PsyX_Shutdown()
  	 * benign teardown exception takes the clean _Exit(0) branch instead of the
  	 * FATAL+abort that scared users at the end of ending-map sessions. */
  	g_psyxNormalExit = 1;
@@ -211,7 +257,7 @@ index 24858b1..4281ff0 100644
  		return;
  
  	// quit vblank thread
-@@ -1558,15 +1620,30 @@ void PsyX_Shutdown()
+@@ -1558,15 +1628,30 @@ void PsyX_Shutdown()
  		SDL_WaitThread(g_intrThread, &returnValue);
  
  		SDL_DestroyMutex(g_intrMutex);
@@ -269,7 +315,7 @@ index 3f2ab2d..908a937 100644
  #   include <android/log.h>
  #   define LOG_TAG_EMU "[PsyX] "
 diff --git a/src/render/PsyX_render.cpp b/src/render/PsyX_render.cpp
-index 1e5edbf..ba6bce5 100644
+index 1e5edbf..649c508 100644
 --- a/src/render/PsyX_render.cpp
 +++ b/src/render/PsyX_render.cpp
 @@ -1486,6 +1486,11 @@ int GR_InitialiseGLContext(char* windowName, int fullscreen)
@@ -392,7 +438,23 @@ index 1e5edbf..ba6bce5 100644
  		GR_ApplyPresentSize(realW, realH);
  	}
  
-@@ -3731,6 +3788,7 @@ void GR_GenerateCommonTextures()
+@@ -2206,6 +2263,7 @@ void GR_BeginScene()
+ 
+ void GR_EndScene()
+ {
++	PSYX_BOOT_STAGE("GR_EndScene: entered");
+ 	GR_DiagGLError("scene draw");
+ 
+ 	framebuffer_need_update = 1;
+@@ -2216,6 +2274,7 @@ void GR_EndScene()
+ #if USE_OPENGL
+ 	glBindVertexArray(0);
+ #endif
++	PSYX_BOOT_STAGE("GR_EndScene: returned");
+ }
+ 
+ //----------------------------------------------------------------------------------------
+@@ -3731,6 +3790,7 @@ void GR_GenerateCommonTextures()
  	unsigned int pixelData = 0xFFFFFFFF;
  
  #if USE_OPENGL
@@ -400,7 +462,7 @@ index 1e5edbf..ba6bce5 100644
  	glGenTextures(1, &g_whiteTexture);
  		GR_MarkTextureNearest(g_whiteTexture);
  	{
-@@ -3747,20 +3805,45 @@ void GR_GenerateCommonTextures()
+@@ -3747,20 +3807,45 @@ void GR_GenerateCommonTextures()
  	 * table takes unit 2. It is immutable, uploaded once here, and NEAREST —
  	 * lut() indexes texel centres and any filtering would blend palette
  	 * entries together. */
@@ -446,7 +508,7 @@ index 1e5edbf..ba6bce5 100644
  #endif
  }
  
-@@ -4001,8 +4084,11 @@ void GR_InitialisePSXShaders()
+@@ -4001,8 +4086,11 @@ void GR_InitialisePSXShaders()
  int GR_InitialisePSX()
  {
  	SDL_memset(vram, 0, VRAM_WIDTH * VRAM_HEIGHT * sizeof(unsigned short));
@@ -458,7 +520,56 @@ index 1e5edbf..ba6bce5 100644
  
  #if USE_OPENGL
  	glDepthFunc(GL_LEQUAL);
-@@ -8180,12 +8266,28 @@ void GR_UpdateVRAM()
+@@ -6795,6 +6883,7 @@ void GR_ShadowPassEnd(void) {}
+ void GR_CaptureLastFrame(void)
+ {
+ #if USE_OPENGL && USE_FRAMEBUFFER_BLIT
++	PSYX_BOOT_STAGE("CaptureLastFrame: entered");
+ 	/* A frame that re-presented the capture must not be re-captured,
+ 	 * or the UI text drawn on top would bake into the frozen image. */
+ 	if (g_freezePresentedThisFrame)
+@@ -6809,8 +6898,10 @@ void GR_CaptureLastFrame(void)
+ 
+ 	if (!g_freezeFrameTex)
+ 	{
++		PSYX_BOOT_STAGE("CaptureLastFrame: before texture/FBO allocation");
+ 		glGenTextures(1, &g_freezeFrameTex);
+ 		glGenFramebuffers(1, &g_freezeFrameFBO);
++		PSYX_BOOT_STAGE("CaptureLastFrame: after texture/FBO allocation");
+ 	}
+ 
+ 	if (g_freezeFrameW != g_windowWidth || g_freezeFrameH != g_windowHeight)
+@@ -6819,6 +6910,7 @@ void GR_CaptureLastFrame(void)
+ 		g_freezeFrameH = g_windowHeight;
+ 		glBindTexture(GL_TEXTURE_2D, g_freezeFrameTex);
+ 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_freezeFrameW, g_freezeFrameH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++		PSYX_BOOT_STAGE("CaptureLastFrame: after texture storage allocation");
+ 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+ 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+ 		glBindTexture(GL_TEXTURE_2D, 0);
+@@ -6828,6 +6920,7 @@ void GR_CaptureLastFrame(void)
+ 		 * made the driver revalidate the FBO on each capture. */
+ 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_freezeFrameFBO);
+ 		glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_freezeFrameTex, 0);
++		PSYX_BOOT_STAGE("CaptureLastFrame: after framebuffer attachment");
+ 	}
+ 
+ 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_freezeFrameFBO);
+@@ -6836,11 +6929,13 @@ void GR_CaptureLastFrame(void)
+ 	glBlitFramebuffer(0, 0, g_windowWidth, g_windowHeight,
+ 		0, 0, g_freezeFrameW, g_freezeFrameH,
+ 		GL_COLOR_BUFFER_BIT, GL_NEAREST);
++	PSYX_BOOT_STAGE("CaptureLastFrame: after framebuffer blit");
+ 
+ 	glBindFramebuffer(GL_READ_FRAMEBUFFER, GR_ScreenReadFBO());
+ 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GR_ScreenFBO());
+ 
+ 	g_freezeFrameValid = 1;
++	PSYX_BOOT_STAGE("CaptureLastFrame: returned");
+ #endif
+ }
+ 
+@@ -8180,12 +8275,28 @@ void GR_UpdateVRAM()
  	 * the CPU vram[] bytes just stamped over the display-buffer rects: the
  	 * map4_s01 (Lisa) cutscene overlay drew that garbage as a rainbow band,
  	 * ANGLE-only, worsening with TIM streaming. */
@@ -490,7 +601,45 @@ index 1e5edbf..ba6bce5 100644
  
  	GR_RestoreStoredFramebufferRegion();
  
-@@ -9149,4 +9251,4 @@ void GR_PopDebugLabel()
+@@ -8417,6 +8528,7 @@ static void GR_GpuTimerFrame(int beforeSwap)
+ 
+ void GR_SwapWindow()
+ {
++	PSYX_BOOT_STAGE("GR_SwapWindow: entered");
+ 	/* A synthesised frame is not a game frame: the per-frame counters
+ 	 * close on the real one. */
+ 	if (!s_fgIntermediateSwap)
+@@ -8427,6 +8539,7 @@ void GR_SwapWindow()
+ 		PsyX_PerfFrameEnd();
+ 	}
+ 	GR_DiagGLError("end of frame");
++	PSYX_BOOT_STAGE("GR_SwapWindow: after GL diagnostics");
+ 
+ 	/* Stretch the internal target onto the real window. This is the only bind of
+ 	 * framebuffer 0 that genuinely means "the window" -- every other one means
+@@ -8456,6 +8569,7 @@ void GR_SwapWindow()
+ 		}
+ 
+ 		GR_PresentBlit(src, dx, dy, dw, dh);
++		PSYX_BOOT_STAGE("GR_SwapWindow: after present blit");
+ 
+ 		/* Native: the PC overlays draw now, onto the window over the scaled
+ 		 * picture, in the same 4:3 rect -- so their pointer fractions still
+@@ -8499,10 +8613,13 @@ void GR_SwapWindow()
+ 		GR_GpuTimerFrame(1);
+ 		{
+ 			const Uint64 swapT0 = SDL_GetPerformanceCounter();
++			PSYX_BOOT_STAGE("GR_SwapWindow: before SDL swap");
+ 			SDL_GL_SwapWindow(g_window);
++			PSYX_BOOT_STAGE("GR_SwapWindow: after SDL swap");
+ 			g_PsyX_CpuSwapMs += (double)(SDL_GetPerformanceCounter() - swapT0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+ 		}
+ 		GR_GpuTimerFrame(0);
++		PSYX_BOOT_STAGE("GR_SwapWindow: after GPU timer");
+ 		if (g_internalFBO)
+ 			glBindFramebuffer(GL_FRAMEBUFFER, g_internalFBO);
+ 	}
+@@ -9149,4 +9266,4 @@ void GR_PopDebugLabel()
  		return;
  	glPopDebugGroup();
  #endif

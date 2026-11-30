@@ -26,7 +26,7 @@ int main(int argc, char** argv)
 {
     char launch[160];
     ps5_select_writable_root();
-    ps5_boot_stage("w", "Silent Hill r10: main entered");
+    ps5_boot_stage("w", "Silent Hill r11: main entered");
     snprintf(launch, sizeof(launch), "Launch time=%lld log=%sboot.log",
              (long long)time(NULL), g_Ps5Root);
     ps5_boot_stage("a", launch);
