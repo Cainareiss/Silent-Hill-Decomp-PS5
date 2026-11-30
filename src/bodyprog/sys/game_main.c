@@ -1,4 +1,10 @@
 #include "game.h"
+#ifdef __PROSPERO__
+#include "ps5_boot_trace.h"
+#else
+#define PS5_BOOT_ONCE(stage) ((void)0)
+#endif
+
 
 #ifdef SH_PC_PORT
 #include "sh_log.h"
@@ -2178,16 +2184,20 @@ void MainLoop(void) // 0x80032EE0
     s32 interval;
 
     // Initialize engine.
+    PS5_BOOT_ONCE("Engine: initializing frame timer");
     GsInitVcount();
+    PS5_BOOT_ONCE("Engine: initializing memory cards");
     MemCard_SysInit();
     MemCard_SysInit2();
     MemCard_InitStatus();
+    PS5_BOOT_ONCE("Engine: initializing controllers");
     Joy_Init();
     VSyncCallback(&Screen_VSyncCallback);
 
     // NTSC-J moves these calls into the `HP_SAFE1`/`S__SAFE2` anti-modchip overlays,
     // likely to make sure those overlays wouldn't be patched out by pirates.
 #if !VERSION_REGION_IS(NTSCJ)
+    PS5_BOOT_ONCE("Engine: initializing geometry");
     InitGeom();
     ItemScreen_TmdGsFCallInit();
 #ifdef SH_PC_PORT
@@ -2197,6 +2207,7 @@ void MainLoop(void) // 0x80032EE0
 #endif
 #endif
 
+    PS5_BOOT_ONCE("Engine: initializing game sound");
     SD_Init();
 
 #ifdef SH_PC_PORT
@@ -2220,7 +2231,9 @@ void MainLoop(void) // 0x80032EE0
         extern void Pc_PlayWarningScreen(void);
         const int prevHor = g_PcHorPlusEnabled;
         g_PcHorPlusEnabled = 0;
+        PS5_BOOT_ONCE("Engine: starting content warning");
         Pc_PlayWarningScreen();
+        PS5_BOOT_ONCE("Engine: content warning returned");
         g_PcHorPlusEnabled = prevHor;
     }
 #endif
@@ -2234,6 +2247,7 @@ void MainLoop(void) // 0x80032EE0
 
         /* PsyCross requires explicit input polling — on PSX this happens
          * via hardware interrupt during VBlank. */
+        PS5_BOOT_ONCE("Game: polling first input");
         PsyX_UpdateInput();
 
         /* Claim the quick options glyph atlas on the first frame the GL context
@@ -2244,6 +2258,7 @@ void MainLoop(void) // 0x80032EE0
         {
             extern void Pc_QuickOptions_PreloadGL(void);
             static int s_qoPreloaded = 0;
+            PS5_BOOT_ONCE("Game: preloading menu atlas");
             if (!s_qoPreloaded) { s_qoPreloaded = 1; Pc_QuickOptions_PreloadGL(); }
         }
         DbgOverlay_Update();
@@ -2609,7 +2624,13 @@ void MainLoop(void) // 0x80032EE0
 #ifdef SH_PC_PORT
         s_sfUpdStart = (unsigned int)SDL_GetTicks();
 #endif
+        PS5_BOOT_ONCE("Game: dispatching first state update");
+#ifdef __PROSPERO__
+        if (g_GameWork.gameState == GameState_MainMenu)
+            PS5_BOOT_ONCE("Game: title menu update");
+#endif
         g_GameStateUpdateFuncs[g_GameWork.gameState]();
+        PS5_BOOT_ONCE("Game: first state update returned");
 #ifdef SH_PC_PORT
         s_sfUpdEnd           = (unsigned int)SDL_GetTicks();
         g_PcFramePacketBytes = (int)(GsOUT_PACKET_P - s_PcPacketBufs[g_ActiveBufferIdx]);
@@ -4489,7 +4510,9 @@ void MainLoop(void) // 0x80032EE0
          * frozen pause / "no map" image (which used to ghost the live console against the
          * frozen copy when the console was already open before pausing). Not drawn here. */
         ML_TRACE("PsyX_EndScene");
+        PS5_BOOT_ONCE("Game: presenting first game frame");
         PsyX_EndScene();
+        PS5_BOOT_ONCE("Game: first game present returned");
         /* Demand-driven texture-pack composes (pc_port/src/texpack_lazy.c). Runs
          * HERE, after the OT submit and after the swap inside PsyX_EndScene,
          * because it creates and REPLACES GL texture objects: ApplyHiresOverride

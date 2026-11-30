@@ -74,6 +74,10 @@ static void draw(uint32_t* pixels, enum Ps5StartupIssue issue)
         line(pixels, 520, 3, "Copie o arquivo .bin do seu disco para a pasta");
         line(pixels, 585, 3, "gamedata ao lado de eboot.bin e abra o jogo de novo.");
         line(pixels, 650, 3, "Exemplo: gamedata/Silent Hill (USA).bin");
+    } else if (issue == PS5_STARTUP_DISC_OPEN_FAILURE) {
+        line(pixels, 400, 4, "Falha ao abrir a imagem do disco.");
+        line(pixels, 520, 3, "Confira o caminho da BIN em boot.log e se o arquivo");
+        line(pixels, 585, 3, "continua acessivel. Depois, abra o jogo de novo.");
     } else {
         line(pixels, 400, 4, "Falha ao iniciar o video do jogo.");
         line(pixels, 520, 3, "Consulte a ultima etapa gravada em boot.log.");
@@ -195,9 +199,11 @@ _Noreturn void ps5_show_startup_screen(enum Ps5StartupIssue issue)
     /* The system overlay can show the reason even if the title's video call
      * never returns or the television stays black during a mode switch. */
     struct Notification request = {{0}, {0}};
-    const char* message = issue == PS5_STARTUP_NO_DISC
-        ? "Silent Hill: coloque seu disco .bin em gamedata ao lado de eboot.bin. Use Fechar jogo no menu do PS5."
-        : "Silent Hill: falha de video. Consulte boot.log e use Fechar jogo no menu do PS5.";
+    const char* message = "Silent Hill: falha de video. Consulte boot.log e use Fechar jogo no menu do PS5.";
+    if (issue == PS5_STARTUP_NO_DISC)
+        message = "Silent Hill: coloque seu disco .bin em gamedata ao lado de eboot.bin. Use Fechar jogo no menu do PS5.";
+    else if (issue == PS5_STARTUP_DISC_OPEN_FAILURE)
+        message = "Silent Hill: falha ao abrir o disco. Confira o caminho da BIN em boot.log.";
     snprintf(request.message, sizeof(request.message), "%s", message);
     int result = sceKernelSendNotificationRequest(0, &request, sizeof(request), 0);
     log_result("system notification", result);

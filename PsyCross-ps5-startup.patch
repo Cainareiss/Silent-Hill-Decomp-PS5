@@ -1,5 +1,5 @@
 diff --git a/include/PsyX/PsyX_public.h b/include/PsyX/PsyX_public.h
-index b393a9aef7e8ef7678824280fbfbadcac79a706a..5c881aad3cd2ebcf7a9fe2832020eca4a1ee0506 100644
+index b393a9a..5c881aa 100644
 --- a/include/PsyX/PsyX_public.h
 +++ b/include/PsyX/PsyX_public.h
 @@ -238,6 +238,9 @@ extern void PsyX_Log_SetStream(FILE* stream);
@@ -13,7 +13,7 @@ index b393a9aef7e8ef7678824280fbfbadcac79a706a..5c881aad3cd2ebcf7a9fe2832020eca4
  /* Cleans all resources and closes open instances */
  extern void PsyX_Shutdown(void);
 diff --git a/src/PsyX_main.cpp b/src/PsyX_main.cpp
-index 24858b1a126a8b96b487d9aa49483f7d4bec0dd6..4281ff09c05e040569a7f1ebff502ee140b11fba 100644
+index 24858b1..4281ff0 100644
 --- a/src/PsyX_main.cpp
 +++ b/src/PsyX_main.cpp
 @@ -366,18 +366,23 @@ static int PsyX_Sys_InitialiseCore()
@@ -243,7 +243,7 @@ index 24858b1a126a8b96b487d9aa49483f7d4bec0dd6..4281ff09c05e040569a7f1ebff502ee1
  	SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
  
 diff --git a/src/platform.h b/src/platform.h
-index 3f2ab2d27f5c6eaecf629cf4889fdbf28f4044a5..908a9371fe3082856dd0219807967390a167ff0e 100644
+index 3f2ab2d..908a937 100644
 --- a/src/platform.h
 +++ b/src/platform.h
 @@ -29,6 +29,21 @@
@@ -269,7 +269,7 @@ index 3f2ab2d27f5c6eaecf629cf4889fdbf28f4044a5..908a9371fe3082856dd0219807967390
  #   include <android/log.h>
  #   define LOG_TAG_EMU "[PsyX] "
 diff --git a/src/render/PsyX_render.cpp b/src/render/PsyX_render.cpp
-index 1e5edbf7552b3b492553b304934425d93c974dcc..532572dfb51fc220315c12301f2ce151222b37a7 100644
+index 1e5edbf..ba6bce5 100644
 --- a/src/render/PsyX_render.cpp
 +++ b/src/render/PsyX_render.cpp
 @@ -1486,6 +1486,11 @@ int GR_InitialiseGLContext(char* windowName, int fullscreen)
@@ -314,7 +314,7 @@ index 1e5edbf7552b3b492553b304934425d93c974dcc..532572dfb51fc220315c12301f2ce151
  	}
  #endif
  
-@@ -1780,10 +1794,33 @@ int GR_InitialiseGLExt()
+@@ -1780,10 +1794,39 @@ int GR_InitialiseGLExt()
  		? (GLADloadproc)PsyX_Angle_GetProcAddress
  		: (GLADloadproc)SDL_GL_GetProcAddress;
  
@@ -333,7 +333,13 @@ index 1e5edbf7552b3b492553b304934425d93c974dcc..532572dfb51fc220315c12301f2ce151
 +		SDL_SetError("Missing required OpenGL function %s", #name); \
 +		PsyX_BootSdlError("OpenGL loader failed"); return 0; } } while (0)
 +	CHECK_BOOT_GL(glGenTextures);
++	CHECK_BOOT_GL(glBindTexture);
++	CHECK_BOOT_GL(glTexParameteri);
++	CHECK_BOOT_GL(glActiveTexture);
 +	CHECK_BOOT_GL(glTexImage2D);
++	CHECK_BOOT_GL(glTexSubImage2D);
++	CHECK_BOOT_GL(glPixelStorei);
++	CHECK_BOOT_GL(glBindBuffer);
 +	CHECK_BOOT_GL(glGenFramebuffers);
 +	CHECK_BOOT_GL(glCheckFramebufferStatus);
 +	CHECK_BOOT_GL(glBlitFramebuffer);
@@ -349,7 +355,7 @@ index 1e5edbf7552b3b492553b304934425d93c974dcc..532572dfb51fc220315c12301f2ce151
  
  	/* This glad is generated as gl=3.1 + gles2=2.0, and the two loaders fill
  	 * disjoint-but-overlapping halves of the same pointer table. The desktop
-@@ -1819,14 +1856,27 @@ int GR_InitialiseGLExt()
+@@ -1819,14 +1862,27 @@ int GR_InitialiseGLExt()
  	if (g_grIsGLES && rend && strstr(rend, "ANGLE") == NULL)
  		eprintwarn("Backend '%s' expected ANGLE but got '%s'\n", PsyX_Backend_GetName(g_grActiveBackend), rend);
  
@@ -378,7 +384,7 @@ index 1e5edbf7552b3b492553b304934425d93c974dcc..532572dfb51fc220315c12301f2ce151
  		{
  			glGetFloatv(GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &s_glMaxAniso);
  			eprintf("*Anisotropic filtering available, max %.0fx\n", s_glMaxAniso);
-@@ -1839,6 +1889,7 @@ int GR_InitialiseGLExt()
+@@ -1839,6 +1895,7 @@ int GR_InitialiseGLExt()
  	{
  		int realW = 0, realH = 0;
  		SDL_GetWindowSize(g_window, &realW, &realH);
@@ -386,7 +392,61 @@ index 1e5edbf7552b3b492553b304934425d93c974dcc..532572dfb51fc220315c12301f2ce151
  		GR_ApplyPresentSize(realW, realH);
  	}
  
-@@ -4001,8 +4052,11 @@ void GR_InitialisePSXShaders()
+@@ -3731,6 +3788,7 @@ void GR_GenerateCommonTextures()
+ 	unsigned int pixelData = 0xFFFFFFFF;
+ 
+ #if USE_OPENGL
++	PSYX_BOOT_STAGE("Lookup textures: creating white texture");
+ 	glGenTextures(1, &g_whiteTexture);
+ 		GR_MarkTextureNearest(g_whiteTexture);
+ 	{
+@@ -3747,20 +3805,45 @@ void GR_GenerateCommonTextures()
+ 	 * table takes unit 2. It is immutable, uploaded once here, and NEAREST —
+ 	 * lut() indexes texel centres and any filtering would blend palette
+ 	 * entries together. */
++	PSYX_BOOT_STAGE("Lookup textures: filling color table");
+ 	GR_InitRG8LUT();
++	PSYX_BOOT_STAGE("Lookup textures: allocating color table texture");
+ 	glGenTextures(1, &g_rgLutTexture);
+ 	{
++		PSYX_BOOT_STAGE("Lookup textures: selecting texture unit 2");
+ 		glActiveTexture(GL_TEXTURE2);
++		PSYX_BOOT_STAGE("Lookup textures: binding color table texture");
+ 		glBindTexture(GL_TEXTURE_2D, g_rgLutTexture);
+ 
+ 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+ 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+ 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+ 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		PSYX_BOOT_STAGE("Lookup textures: uploading color table");
++#ifdef __PROSPERO__
++		/* The PS5 driver can allocate this texture with a null data pointer.
++		 * Keep CPU uploads small so a failed transfer has a precise log entry. */
++		glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
++		glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
++		PSYX_BOOT_STAGE("Lookup textures: allocating empty color table");
++		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, LUT_WIDTH, LUT_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++		for (int row = 0; row < LUT_HEIGHT; row += 8)
++		{
++			char stage[80];
++			snprintf(stage, sizeof(stage), "Lookup textures: uploading rows %d-%d", row, row + 7);
++			PSYX_BOOT_STAGE(stage);
++			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, row, LUT_WIDTH, 8,
++			                GL_RGBA, GL_UNSIGNED_BYTE, s_rgLUT + row * LUT_WIDTH * 4);
++		}
++		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++#else
+ 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, LUT_WIDTH, LUT_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, s_rgLUT);
++#endif
+ 
++		PSYX_BOOT_STAGE("Lookup textures: restoring texture unit 0");
+ 		glActiveTexture(GL_TEXTURE0);
+ 	}
++	PSYX_BOOT_STAGE("Lookup textures: ready");
+ #endif
+ }
+ 
+@@ -4001,8 +4084,11 @@ void GR_InitialisePSXShaders()
  int GR_InitialisePSX()
  {
  	SDL_memset(vram, 0, VRAM_WIDTH * VRAM_HEIGHT * sizeof(unsigned short));
@@ -398,8 +458,47 @@ index 1e5edbf7552b3b492553b304934425d93c974dcc..532572dfb51fc220315c12301f2ce151
  
  #if USE_OPENGL
  	glDepthFunc(GL_LEQUAL);
+@@ -8180,12 +8266,28 @@ void GR_UpdateVRAM()
+ 	 * the CPU vram[] bytes just stamped over the display-buffer rects: the
+ 	 * map4_s01 (Lisa) cutscene overlay drew that garbage as a rainbow band,
+ 	 * ANGLE-only, worsening with TIM streaming. */
+-#if 0
+-	glTexImage2D(GL_TEXTURE_2D, 0, VRAM_INTERNAL_FORMAT, VRAM_WIDTH, VRAM_HEIGHT, 0, VRAM_FORMAT, GL_UNSIGNED_BYTE, vram);
++#ifdef __PROSPERO__
++	/* Keep each CPU transfer within the 8 KiB used by the PS5 color-table
++	 * upload. VRAM rows have a fixed 2048-byte pitch, including on PS5. */
++	constexpr int rowsPerUpload = 8192 / (VRAM_WIDTH * sizeof(vram[0]));
++	static_assert(rowsPerUpload > 0 && VRAM_HEIGHT % rowsPerUpload == 0,
++	              "Full VRAM uploads must cover a whole number of row blocks");
++	static bool firstUpload = true;
++	if (firstUpload)
++		PSYX_BOOT_STAGE("Uploading first PSX VRAM texture");
++	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
++	for (int y = 0; y < VRAM_HEIGHT; y += rowsPerUpload)
++		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, VRAM_WIDTH, rowsPerUpload,
++		                VRAM_FORMAT, GL_UNSIGNED_BYTE, vram + y * VRAM_WIDTH);
++	if (firstUpload)
++	{
++		PSYX_BOOT_STAGE("First PSX VRAM upload returned");
++		firstUpload = false;
++	}
+ #else
+ 	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, VRAM_WIDTH, VRAM_HEIGHT, VRAM_FORMAT, GL_UNSIGNED_BYTE, vram);
+-	GR_NoteVramTextureWrite();
+ #endif
++	GR_NoteVramTextureWrite();
+ 
+ 	GR_RestoreStoredFramebufferRegion();
+ 
+@@ -9149,4 +9251,4 @@ void GR_PopDebugLabel()
+ 		return;
+ 	glPopDebugGroup();
+ #endif
+-}
+\ No newline at end of file
++}
 diff --git a/src/render/glad.c b/src/render/glad.c
-index b36d4648a15b9c19519b39e0f819c8dad438897b..2c2f06b2ca8bb5b0cd950d6f6cb3f3280ad6e51f 100644
+index b36d464..2c2f06b 100644
 --- a/src/render/glad.c
 +++ b/src/render/glad.c
 @@ -1646,9 +1646,25 @@ static void load_GL_KHR_debug(GLADloadproc load) {

@@ -13,6 +13,12 @@
  * Skipped if skip_intros = 1 in config.cfg.
  */
 #include "common.h"
+#ifdef __PROSPERO__
+#include "ps5_boot_trace.h"
+#else
+#define PS5_BOOT_ONCE(stage) ((void)0)
+#endif
+
 #include "game.h"
 #include <psyq/libetc.h>
 #include <psyq/libapi.h>
@@ -181,12 +187,17 @@ static void Warn_DrawFadeTile(s32 fade)
 
 static void Warn_SwapAndDraw(void)
 {
+    PS5_BOOT_ONCE("Warning: waiting for first frame vblank");
     VSync(SyncMode_Wait);
+    PS5_BOOT_ONCE("Warning: swapping display buffer");
     GsSwapDispBuff();
     /* Draw via OT2 (where g_OtTags0 lives) — matches the OT bucket the
      * SPRTs and fade tile were pushed into. KonamiLogo uses the same OT. */
+    PS5_BOOT_ONCE("Warning: drawing first frame");
     GsDrawOt(&g_OrderingTable2[g_ActiveBufferIdx]);
+    PS5_BOOT_ONCE("Warning: presenting first frame");
     PsyX_EndScene();
+    PS5_BOOT_ONCE("Warning: first frame present returned");
 
     g_ActiveBufferIdx = GsGetActiveBuff();
     GsOUT_PACKET_P    = (PACKET*)(TEMP_MEMORY_ADDR + (g_ActiveBufferIdx << 15));
@@ -201,6 +212,7 @@ void Pc_PlayWarningScreen(void)
 
     if (g_PcConfig.skipIntros)
     {
+        PS5_BOOT_ONCE("Warning: intros skipped in configuration");
         return;
     }
 
@@ -212,6 +224,7 @@ void Pc_PlayWarningScreen(void)
      * progressive-after-Screen_Init clip (drawenv.clip.h forced to 224).
      * Screen_Init internally calls GsInitGraph2 + GsDefDispBuff2 which
      * sets gs_screen_w/h to (640,480) and drawenv ofs to (320,240). */
+    PS5_BOOT_ONCE("Warning: initializing screen");
     Screen_Init(SCREEN_WIDTH * 2, true);
 
     g_ActiveBufferIdx = GsGetActiveBuff();
@@ -219,13 +232,26 @@ void Pc_PlayWarningScreen(void)
     GsClearOt(0, 0, &g_OrderingTable0[g_ActiveBufferIdx]);
     GsClearOt(0, 0, &g_OrderingTable2[g_ActiveBufferIdx]);
 
+    PS5_BOOT_ONCE("Warning: queuing 2ZANKO_E.TIM");
     Fs_QueueStartReadTim(FILE_1ST_2ZANKO_E_TIM, FS_BUFFER_0, &s_WarnImg);
     while (Fs_QueueGetLength() > 0)
     {
+        PS5_BOOT_ONCE("Warning: updating disc read queue");
+#ifdef __PROSPERO__
+        if (g_FsQueue.state == FsQueueReadState_Read)
+            PS5_BOOT_ONCE("Warning: reading TIM sectors from disc");
+        if (g_FsQueue.state == FsQueueReadState_Reset)
+            PS5_BOOT_ONCE("Warning: disc read failed; CD queue is retrying");
+        if (g_FsQueue.postLoadState == FsQueuePostLoadState_Exec)
+            PS5_BOOT_ONCE("Warning: processing TIM data");
+#endif
         Fs_QueueUpdate();
+        PS5_BOOT_ONCE("Warning: waiting for first disc-read vblank");
         VSync(SyncMode_Wait);
+        PS5_BOOT_ONCE("Warning: first disc-read vblank returned");
     }
 
+    PS5_BOOT_ONCE("Warning: disc queue drained; enabling display");
     SetDispMask(1);
 
     /* Lock frame pacing to 60fps for the warning. Whatever boot stage
@@ -241,6 +267,7 @@ void Pc_PlayWarningScreen(void)
 
     /* Fade-in: ~0.5s at 60fps. fade goes 255 → 0 (image appears). */
     fade = 255;
+    PS5_BOOT_ONCE("Warning: building first frame");
     while (fade >= 0)
     {
         Warn_DrawFadeTile(fade);

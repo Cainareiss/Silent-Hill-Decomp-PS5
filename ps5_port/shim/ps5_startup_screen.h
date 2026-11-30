@@ -3,7 +3,8 @@
 
 enum Ps5StartupIssue {
     PS5_STARTUP_NO_DISC,
-    PS5_STARTUP_RENDERER_FAILURE
+    PS5_STARTUP_RENDERER_FAILURE,
+    PS5_STARTUP_DISC_OPEN_FAILURE
 };
 
 /* Keeps the diagnostic visible until the user closes the title in the PS menu. */

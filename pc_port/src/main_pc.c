@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include "dbg_overlay.h"
 void ps5_boot_stage(const char* mode, const char* stage);
+extern int PsyX_IsCDImageInit(void);
 extern const char* g_Ps5Root;
 #endif
 #include <time.h>
@@ -1305,6 +1306,7 @@ int main(int argc, char* argv[])
         ps5_show_startup_screen(PS5_STARTUP_RENDERER_FAILURE);
     }
     ps5_boot_stage("a", "Renderer initialized");
+    ps5_boot_stage("a", "Stopping SDL text input");
 #endif
 
     SH_LOG("PsyCross initialized. Window: %dx%d", windowWidth, windowHeight);
@@ -1317,11 +1319,20 @@ int main(int argc, char* argv[])
      * on for itself (dbg_overlay.c). */
     SDL_StopTextInput();
 
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Applying display configuration");
+#endif
     PcConfig_SimpleAfterVideo();
 
     /* Needs the GL context, so it runs here rather than beside the system-RAM
      * clamp above. Same rule as that one: only ever lowers. */
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Checking texture memory budget");
+#endif
     HiresOverride_ClampBudgetToVram();
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Configuring controls and audio");
+#endif
 
     {
         const char* gl_renderer = (const char*)glGetString(GL_RENDERER);
@@ -1634,11 +1645,17 @@ int main(int argc, char* argv[])
     }
 
     /* Initialize PSY-Q subsystems via PsyCross */
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Initializing PSY-Q and sound");
+#endif
     SH_LOG("Initializing PSY-Q subsystems...");
     ResetCallback();
     SpuInit();
 
     /* Initialize CD filesystem - try loading from image or directory */
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Attaching game disc to CD subsystem");
+#endif
     SH_LOG("Initializing CD filesystem...");
     {
         /* Resolve the disc (US/PAL), select the region's file table, and open it. */
@@ -1687,14 +1704,33 @@ int main(int argc, char* argv[])
     { extern void Pc_PlayAs_Init(void); Pc_PlayAs_Init(); }
     { extern void Pc_CharaSelect_Init(void); Pc_CharaSelect_Init(); }
 
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Starting CD subsystem");
+    /* CdInit can return success after the image open failed. Check the
+     * handle used for actual sector reads before starting the file queue. */
+    if (!CdInit() || !PsyX_IsCDImageInit()) {
+        ps5_boot_stage("a", "CD subsystem could not open the disc for sector reads");
+        ps5_boot_stage("a", g_GameDiscPath);
+        PsyX_Shutdown();
+        ps5_show_startup_screen(PS5_STARTUP_DISC_OPEN_FAILURE);
+    }
+    ps5_boot_stage("a", "CD image handle ready for sector reads");
+#else
     CdInit();
+#endif
 
     /* Initialize GPU */
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Starting PSX GPU");
+#endif
     SH_LOG("Initializing GPU...");
     ResetGraph(0);
     SetGraphDebug(0);
 
     /* Initialize file system queue */
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Starting filesystem queue");
+#endif
     SH_LOG("Initializing filesystem queue...");
     Fs_QueueInitialize();
 
@@ -1717,6 +1753,9 @@ int main(int argc, char* argv[])
     /* Initialize map registry — sets g_pMapOverlayHeader based on config.cfg.
      * Must happen after PcPort_InitCharaAnimInfo (anim stubs) but before MainLoop. */
     SH_LOG("Initializing map registry...");
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Loading game map registry");
+#endif
     MapRegistry_Init();
     SH_LOG("Active map: %s", g_PcConfig.mapName);
 
@@ -1749,6 +1788,9 @@ int main(int argc, char* argv[])
      *
      * On PC, everything is statically linked, so we call MainLoop() directly.
      */
+#ifdef __PROSPERO__
+    ps5_boot_stage("a", "Entering game main loop");
+#endif
     MainLoop();
 
     /* Cleanup */
