@@ -13,7 +13,7 @@ index b393a9a..5c881aa 100644
  /* Cleans all resources and closes open instances */
  extern void PsyX_Shutdown(void);
 diff --git a/src/PsyX_main.cpp b/src/PsyX_main.cpp
-index 24858b1..bdf74f1 100644
+index 24858b1..e811b17 100644
 --- a/src/PsyX_main.cpp
 +++ b/src/PsyX_main.cpp
 @@ -366,18 +366,23 @@ static int PsyX_Sys_InitialiseCore()
@@ -203,7 +203,7 @@ index 24858b1..bdf74f1 100644
  
  void PsyX_EndScene()
  {
-+	PSYX_BOOT_STAGE("EndScene: entered");
++	PSYX_BOOT_ONCE("EndScene: entered");
  	if (!begin_scene_flag)
  		return;
  
@@ -211,9 +211,9 @@ index 24858b1..bdf74f1 100644
  
  	PGXP_CoverageTick();
  
-+	PSYX_BOOT_STAGE("EndScene: before GR_EndScene");
++	PSYX_BOOT_ONCE("EndScene: before GR_EndScene");
  	GR_EndScene();
-+	PSYX_BOOT_STAGE("EndScene: after GR_EndScene");
++	PSYX_BOOT_ONCE("EndScene: after GR_EndScene");
  
  #ifndef PSYX_SKIP_FRAMEBUFFER_STORE
  	/* The naive whole-display-rect store. Disabled for Silent Hill: the PC libgs
@@ -221,7 +221,7 @@ index 24858b1..bdf74f1 100644
  	 * overlays. No-op until GsDefDispBuff2 reports the buffer origins, and
  	 * honours the g_PsxSkipFramebufferStore per-frame opt-out. */
  	GR_StoreFrameBufferPsx();
-+	PSYX_BOOT_STAGE("EndScene: after PSX framebuffer store");
++	PSYX_BOOT_ONCE("EndScene: after PSX framebuffer store");
  
  	/* PC port: g_PsxSkipFramebufferStore is a per-frame opt-out — the game must
  	 * re-set it each tick during a TIM-protect screen (e.g. paper-map pickup). */
@@ -229,9 +229,9 @@ index 24858b1..bdf74f1 100644
  	{
  		extern void GR_CaptureLastFrame(void);
  		GR_CaptureLastFrame();
-+		PSYX_BOOT_STAGE("EndScene: after capture last frame");
++		PSYX_BOOT_ONCE("EndScene: after capture last frame");
  		GR_VoidProbeScene();
-+		PSYX_BOOT_STAGE("EndScene: after void probe");
++		PSYX_BOOT_ONCE("EndScene: after void probe");
  	}
  
  	/* PC port: draw overlays that must NOT be baked into the freeze-frame (the dev
@@ -239,9 +239,9 @@ index 24858b1..bdf74f1 100644
  		GR_PostProcess();
  	}
  
-+	PSYX_BOOT_STAGE("EndScene: before swap window");
++	PSYX_BOOT_ONCE("EndScene: before swap window");
  	GR_SwapWindow();
-+	PSYX_BOOT_STAGE("EndScene: after swap window");
++	PSYX_BOOT_ONCE("EndScene: after swap window");
  }
  
  #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
@@ -289,10 +289,10 @@ index 24858b1..bdf74f1 100644
  	SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
  
 diff --git a/src/platform.h b/src/platform.h
-index 3f2ab2d..908a937 100644
+index 3f2ab2d..5d0700a 100644
 --- a/src/platform.h
 +++ b/src/platform.h
-@@ -29,6 +29,21 @@
+@@ -29,6 +29,30 @@
  
  #include "PsyX/PsyX_globals.h"
  
@@ -306,8 +306,17 @@ index 3f2ab2d..908a937 100644
 +}
 +#endif
 +#define PSYX_BOOT_STAGE(text) ps5_boot_stage("a", text)
++/* Frame checkpoints run on the render thread. Write each one only once. */
++#define PSYX_BOOT_ONCE(stage) do {               \
++    static int reported;                        \
++    if (!reported) {                            \
++        reported = 1;                           \
++        PSYX_BOOT_STAGE((stage));           \
++    }                                           \
++} while (0)
 +#else
 +#define PSYX_BOOT_STAGE(text) ((void)0)
++#define PSYX_BOOT_ONCE(text) ((void)0)
 +#define PsyX_BootSdlError(operation) ((void)0)
 +#endif
 +
@@ -315,7 +324,7 @@ index 3f2ab2d..908a937 100644
  #   include <android/log.h>
  #   define LOG_TAG_EMU "[PsyX] "
 diff --git a/src/render/PsyX_render.cpp b/src/render/PsyX_render.cpp
-index 1e5edbf..8143d98 100644
+index 1e5edbf..b67010e 100644
 --- a/src/render/PsyX_render.cpp
 +++ b/src/render/PsyX_render.cpp
 @@ -1486,6 +1486,11 @@ int GR_InitialiseGLContext(char* windowName, int fullscreen)
@@ -438,23 +447,37 @@ index 1e5edbf..8143d98 100644
  		GR_ApplyPresentSize(realW, realH);
  	}
  
-@@ -2206,6 +2263,7 @@ void GR_BeginScene()
+@@ -1865,7 +1922,13 @@ int GR_InitialiseGLExt()
+  * window. ES and ANGLE keep their existing path. */
+ static int GR_SceneAlwaysOffscreen(void)
+ {
++#ifdef __PROSPERO__
++	/* At 1:1, draw into the SDL drawable and let SwapWindow present it.
++	 * Lower render scales still allocate their own target in ApplyPresentSize. */
++	return 0;
++#else
+ 	return g_grActiveBackend == PSYX_BACKEND_GL && !g_grIsGLES;
++#endif
+ }
+ 
+ extern "C" void GR_ApplyPresentSize(int realW, int realH)
+@@ -2206,6 +2269,7 @@ void GR_BeginScene()
  
  void GR_EndScene()
  {
-+	PSYX_BOOT_STAGE("GR_EndScene: entered");
++	PSYX_BOOT_ONCE("GR_EndScene: entered");
  	GR_DiagGLError("scene draw");
  
  	framebuffer_need_update = 1;
-@@ -2216,6 +2274,7 @@ void GR_EndScene()
+@@ -2216,6 +2280,7 @@ void GR_EndScene()
  #if USE_OPENGL
  	glBindVertexArray(0);
  #endif
-+	PSYX_BOOT_STAGE("GR_EndScene: returned");
++	PSYX_BOOT_ONCE("GR_EndScene: returned");
  }
  
  //----------------------------------------------------------------------------------------
-@@ -3731,6 +3790,7 @@ void GR_GenerateCommonTextures()
+@@ -3731,6 +3796,7 @@ void GR_GenerateCommonTextures()
  	unsigned int pixelData = 0xFFFFFFFF;
  
  #if USE_OPENGL
@@ -462,7 +485,7 @@ index 1e5edbf..8143d98 100644
  	glGenTextures(1, &g_whiteTexture);
  		GR_MarkTextureNearest(g_whiteTexture);
  	{
-@@ -3747,20 +3807,45 @@ void GR_GenerateCommonTextures()
+@@ -3747,20 +3813,45 @@ void GR_GenerateCommonTextures()
  	 * table takes unit 2. It is immutable, uploaded once here, and NEAREST —
  	 * lut() indexes texel centres and any filtering would blend palette
  	 * entries together. */
@@ -508,7 +531,7 @@ index 1e5edbf..8143d98 100644
  #endif
  }
  
-@@ -4001,8 +4086,11 @@ void GR_InitialisePSXShaders()
+@@ -4001,8 +4092,11 @@ void GR_InitialisePSXShaders()
  int GR_InitialisePSX()
  {
  	SDL_memset(vram, 0, VRAM_WIDTH * VRAM_HEIGHT * sizeof(unsigned short));
@@ -520,56 +543,56 @@ index 1e5edbf..8143d98 100644
  
  #if USE_OPENGL
  	glDepthFunc(GL_LEQUAL);
-@@ -6795,6 +6883,7 @@ void GR_ShadowPassEnd(void) {}
+@@ -6795,6 +6889,7 @@ void GR_ShadowPassEnd(void) {}
  void GR_CaptureLastFrame(void)
  {
  #if USE_OPENGL && USE_FRAMEBUFFER_BLIT
-+	PSYX_BOOT_STAGE("CaptureLastFrame: entered");
++	PSYX_BOOT_ONCE("CaptureLastFrame: entered");
  	/* A frame that re-presented the capture must not be re-captured,
  	 * or the UI text drawn on top would bake into the frozen image. */
  	if (g_freezePresentedThisFrame)
-@@ -6809,8 +6898,10 @@ void GR_CaptureLastFrame(void)
+@@ -6809,8 +6904,10 @@ void GR_CaptureLastFrame(void)
  
  	if (!g_freezeFrameTex)
  	{
-+		PSYX_BOOT_STAGE("CaptureLastFrame: before texture/FBO allocation");
++		PSYX_BOOT_ONCE("CaptureLastFrame: before texture/FBO allocation");
  		glGenTextures(1, &g_freezeFrameTex);
  		glGenFramebuffers(1, &g_freezeFrameFBO);
-+		PSYX_BOOT_STAGE("CaptureLastFrame: after texture/FBO allocation");
++		PSYX_BOOT_ONCE("CaptureLastFrame: after texture/FBO allocation");
  	}
  
  	if (g_freezeFrameW != g_windowWidth || g_freezeFrameH != g_windowHeight)
-@@ -6819,6 +6910,7 @@ void GR_CaptureLastFrame(void)
+@@ -6819,6 +6916,7 @@ void GR_CaptureLastFrame(void)
  		g_freezeFrameH = g_windowHeight;
  		glBindTexture(GL_TEXTURE_2D, g_freezeFrameTex);
  		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_freezeFrameW, g_freezeFrameH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-+		PSYX_BOOT_STAGE("CaptureLastFrame: after texture storage allocation");
++		PSYX_BOOT_ONCE("CaptureLastFrame: after texture storage allocation");
  		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
  		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
  		glBindTexture(GL_TEXTURE_2D, 0);
-@@ -6828,6 +6920,7 @@ void GR_CaptureLastFrame(void)
+@@ -6828,6 +6926,7 @@ void GR_CaptureLastFrame(void)
  		 * made the driver revalidate the FBO on each capture. */
  		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_freezeFrameFBO);
  		glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_freezeFrameTex, 0);
-+		PSYX_BOOT_STAGE("CaptureLastFrame: after framebuffer attachment");
++		PSYX_BOOT_ONCE("CaptureLastFrame: after framebuffer attachment");
  	}
  
  	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_freezeFrameFBO);
-@@ -6836,11 +6929,13 @@ void GR_CaptureLastFrame(void)
+@@ -6836,11 +6935,13 @@ void GR_CaptureLastFrame(void)
  	glBlitFramebuffer(0, 0, g_windowWidth, g_windowHeight,
  		0, 0, g_freezeFrameW, g_freezeFrameH,
  		GL_COLOR_BUFFER_BIT, GL_NEAREST);
-+	PSYX_BOOT_STAGE("CaptureLastFrame: after framebuffer blit");
++	PSYX_BOOT_ONCE("CaptureLastFrame: after framebuffer blit");
  
  	glBindFramebuffer(GL_READ_FRAMEBUFFER, GR_ScreenReadFBO());
  	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GR_ScreenFBO());
  
  	g_freezeFrameValid = 1;
-+	PSYX_BOOT_STAGE("CaptureLastFrame: returned");
++	PSYX_BOOT_ONCE("CaptureLastFrame: returned");
  #endif
  }
  
-@@ -8180,12 +8275,28 @@ void GR_UpdateVRAM()
+@@ -8180,12 +8281,28 @@ void GR_UpdateVRAM()
  	 * the CPU vram[] bytes just stamped over the display-buffer rects: the
  	 * map4_s01 (Lisa) cutscene overlay drew that garbage as a rainbow band,
  	 * ANGLE-only, worsening with TIM streaming. */
@@ -601,92 +624,100 @@ index 1e5edbf..8143d98 100644
  
  	GR_RestoreStoredFramebufferRegion();
  
-@@ -8417,6 +8528,12 @@ static void GR_GpuTimerFrame(int beforeSwap)
+@@ -8417,6 +8534,18 @@ static void GR_GpuTimerFrame(int beforeSwap)
  
  void GR_SwapWindow()
  {
-+	PSYX_BOOT_STAGE("GR_SwapWindow: entered");
++	PSYX_BOOT_ONCE("GR_SwapWindow: entered");
++#ifdef __PROSPERO__
++	static bool firstSwap = true;
++	if (firstSwap)
 +	{
-+		char stage[112];
-+		snprintf(stage, sizeof(stage), "GR_SwapWindow: FBO=%u present=%dx%d", (unsigned)g_internalFBO, g_presentWidth, g_presentHeight);
++		char stage[128];
++		snprintf(stage, sizeof(stage), "GR_SwapWindow: FBO=%u render=%dx%d present=%dx%d",
++		         (unsigned)g_internalFBO, g_windowWidth, g_windowHeight, g_presentWidth, g_presentHeight);
 +		PSYX_BOOT_STAGE(stage);
++		firstSwap = false;
 +	}
++#endif
  	/* A synthesised frame is not a game frame: the per-frame counters
  	 * close on the real one. */
  	if (!s_fgIntermediateSwap)
-@@ -8427,6 +8544,7 @@ void GR_SwapWindow()
+@@ -8427,6 +8556,7 @@ void GR_SwapWindow()
  		PsyX_PerfFrameEnd();
  	}
  	GR_DiagGLError("end of frame");
-+	PSYX_BOOT_STAGE("GR_SwapWindow: after GL diagnostics");
++	PSYX_BOOT_ONCE("GR_SwapWindow: after GL diagnostics");
  
  	/* Stretch the internal target onto the real window. This is the only bind of
  	 * framebuffer 0 that genuinely means "the window" -- every other one means
-@@ -8434,18 +8552,25 @@ void GR_SwapWindow()
+@@ -8434,28 +8564,39 @@ void GR_SwapWindow()
  	 * internal resolution scales up smoothly rather than blockily. */
  	if (g_internalFBO != 0 && g_presentWidth > 0 && g_presentHeight > 0)
  	{
-+		PSYX_BOOT_STAGE("GR_SwapWindow: entering internal-FBO blit path");
++		PSYX_BOOT_ONCE("GR_SwapWindow: entering internal-FBO blit path");
  		int dx, dy, dw, dh;
  		GLuint src = GR_ScreenReadFBO();   /* resolves first when multisampled */
-+		PSYX_BOOT_STAGE("GR_SwapWindow: after screen read FBO resolve");
++		PSYX_BOOT_ONCE("GR_SwapWindow: after screen read FBO resolve");
  
  		GR_PresentRect(&dx, &dy, &dw, &dh);
-+		PSYX_BOOT_STAGE("GR_SwapWindow: after present rectangle");
++		PSYX_BOOT_ONCE("GR_SwapWindow: after present rectangle");
  
  		glBindFramebuffer(GL_READ_FRAMEBUFFER, src);
-+		PSYX_BOOT_STAGE("GR_SwapWindow: after read framebuffer bind");
++		PSYX_BOOT_ONCE("GR_SwapWindow: after read framebuffer bind");
  		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-+		PSYX_BOOT_STAGE("GR_SwapWindow: after window framebuffer bind");
++		PSYX_BOOT_ONCE("GR_SwapWindow: after window framebuffer bind");
  		GR_Viewport(0, 0, g_presentWidth, g_presentHeight);
-+		PSYX_BOOT_STAGE("GR_SwapWindow: after present viewport");
++		PSYX_BOOT_ONCE("GR_SwapWindow: after present viewport");
  
  		/* Scissor would clip both the clear and the blit to whatever the frame
  		 * last set, so it is off for the present. */
  		glDisable(GL_SCISSOR_TEST);
-+		PSYX_BOOT_STAGE("GR_SwapWindow: after scissor disable");
++		PSYX_BOOT_ONCE("GR_SwapWindow: after scissor disable");
  
  		/* Only needed when the image does not fill the window, but harmless
  		 * otherwise and it keeps stale edges from ever showing through. */
-@@ -8453,9 +8578,11 @@ void GR_SwapWindow()
+ 		if (dw != g_presentWidth || dh != g_presentHeight)
  		{
++			PSYX_BOOT_ONCE("GR_SwapWindow: before letterbox clear");
  			glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
  			glClear(GL_COLOR_BUFFER_BIT);
-+			PSYX_BOOT_STAGE("GR_SwapWindow: after letterbox clear");
++			PSYX_BOOT_ONCE("GR_SwapWindow: after letterbox clear");
  		}
  
++		PSYX_BOOT_ONCE("GR_SwapWindow: before present blit");
  		GR_PresentBlit(src, dx, dy, dw, dh);
-+		PSYX_BOOT_STAGE("GR_SwapWindow: after present blit");
++		PSYX_BOOT_ONCE("GR_SwapWindow: after present blit");
  
  		/* Native: the PC overlays draw now, onto the window over the scaled
  		 * picture, in the same 4:3 rect -- so their pointer fractions still
-@@ -8490,6 +8617,7 @@ void GR_SwapWindow()
+@@ -8490,6 +8631,7 @@ void GR_SwapWindow()
  		 * presents nothing (a black window) when an FBO is still bound at
  		 * flushBuffer, even though framebuffer 0 holds the finished frame. */
  		glBindFramebuffer(GL_FRAMEBUFFER, 0);
-+		PSYX_BOOT_STAGE("GR_SwapWindow: after binding window for swap");
++		PSYX_BOOT_ONCE("GR_SwapWindow: after binding window for swap");
  #if !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
  		{
  			extern void PsyX_TimedScreenshots(void);
-@@ -8497,12 +8625,17 @@ void GR_SwapWindow()
+@@ -8497,12 +8639,17 @@ void GR_SwapWindow()
  		}
  #endif
  		GR_GpuTimerFrame(1);
-+		PSYX_BOOT_STAGE("GR_SwapWindow: after GPU timer begin");
++		PSYX_BOOT_ONCE("GR_SwapWindow: after GPU timer begin");
  		{
  			const Uint64 swapT0 = SDL_GetPerformanceCounter();
-+			PSYX_BOOT_STAGE("GR_SwapWindow: after performance counter");
-+			PSYX_BOOT_STAGE("GR_SwapWindow: before SDL swap");
++			PSYX_BOOT_ONCE("GR_SwapWindow: after performance counter");
++			PSYX_BOOT_ONCE("GR_SwapWindow: before SDL swap");
  			SDL_GL_SwapWindow(g_window);
-+			PSYX_BOOT_STAGE("GR_SwapWindow: after SDL swap");
++			PSYX_BOOT_ONCE("GR_SwapWindow: after SDL swap");
  			g_PsyX_CpuSwapMs += (double)(SDL_GetPerformanceCounter() - swapT0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
  		}
  		GR_GpuTimerFrame(0);
-+		PSYX_BOOT_STAGE("GR_SwapWindow: after GPU timer");
++		PSYX_BOOT_ONCE("GR_SwapWindow: after GPU timer");
  		if (g_internalFBO)
  			glBindFramebuffer(GL_FRAMEBUFFER, g_internalFBO);
  	}
-@@ -9149,4 +9282,4 @@ void GR_PopDebugLabel()
+@@ -9149,4 +9296,4 @@ void GR_PopDebugLabel()
  		return;
  	glPopDebugGroup();
  #endif
