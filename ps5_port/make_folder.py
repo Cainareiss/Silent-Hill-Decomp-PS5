@@ -177,7 +177,11 @@ def main():
     if t.count(got_base) == 1 and relro_base not in t:
         t = t.replace(got_base, relro_base)
     elif t.count(relro_base) != 1 or got_base in t:
-        raise SystemExit(f"unrecognized RELRO layout in {writer}")
+        # Newer templates select the lowest RELRO section themselves.
+        section_base = ("const Section &relro_source = relro_origin(image, relro_start);\n"
+                        "    const std::uint64_t relro_file = relro_source.file_offset;")
+        if t.count(section_base) != 1 or got_base in t:
+            raise SystemExit(f"unrecognized RELRO layout in {writer}")
     # One GiB gives the static map set, 4K renderer, decompression buffers and
     # texture-pack cache room without advertising the whole title memory pool
     # as malloc heap.  GPU/direct-memory allocations are managed separately.
@@ -236,7 +240,7 @@ def main():
              'EXTERN(ps5_agc_gate2_run)\nGROUP (\n' + "".join(f'  "{p}"\n' for p in libs) + ')\n')
     (OUT / "vendor/libsh.a").write_text(group)
     env["APP_STATIC_ARCHIVES"] = "vendor/libsh.a"
-    for k in ("APP_DEFINITIONS", "APP_INCLUDE_PATHS", "PACBREW_PACKAGES", "PACBREW_INCLUDE_PATHS",
+    for k in ("APP_ASSETS", "APP_DEFINITIONS", "APP_INCLUDE_PATHS", "PACBREW_PACKAGES", "PACBREW_INCLUDE_PATHS",
               "PACBREW_STATIC_ARCHIVES", "APP_RUNTIME_MODULES"):
         env[k] = ""
     run("bash", script, "Folder", env=env, cwd=OUT)
