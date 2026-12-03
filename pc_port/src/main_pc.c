@@ -12,6 +12,8 @@
 #include <string.h>
 #include <dirent.h>
 #ifdef __PROSPERO__
+#include <errno.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include "ps5_startup_screen.h"
 #include <unistd.h>
@@ -536,6 +538,9 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
 {
     static const struct { const char* name; int region; } s_known[] = {
         { "Silent Hill (USA).bin",                        Region_USA },
+#ifdef __PROSPERO__
+        { "Silent Hill 1 (USA).bin",                      Region_USA },
+#endif
         { "Silent Hill (PAL).bin",                        Region_EUR },
         { "Silent Hill (Europe) (En,Fr,De,Es,It).bin",    Region_EUR },
         { "Silent Hill (Japan).bin",                      Region_JPN },
@@ -606,6 +611,15 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
                 FILE* f;
                 snprintf(path, sizeof(path), "%s/%s", gameDataDir, s_known[i].name);
                 f = fopen(path, "rb");
+#ifdef __PROSPERO__
+                if (!f)
+                {
+                    int error = errno;
+                    char message[1200];
+                    snprintf(message, sizeof(message), "Disc: open failed (%d): %s", error, path);
+                    ps5_boot_stage("a", message);
+                }
+#endif
                 if (f)
                 {
                     /* Trust the boot serial over the filename — a renamed disc
@@ -622,6 +636,8 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
                         if (fseek(f, 16L * 2352 + 24, SEEK_SET) != 0 ||
                             fread(descriptor, 1, sizeof(descriptor), f) != sizeof(descriptor) ||
                             memcmp(descriptor, "\x01" "CD001", sizeof(descriptor)) != 0) {
+                            ps5_boot_stage("a", "Disc: file opened; raw CD descriptor unreadable or unrecognized");
+                            ps5_boot_stage("a", path);
                             fclose(f);
                             continue;
                         }
@@ -645,27 +661,57 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
 
             /* Autodetect any other .bin by its ISO boot serial. */
             dir = opendir(gameDataDir);
+#ifdef __PROSPERO__
+            if (!dir)
+            {
+                int error = errno;
+                char message[1200];
+                snprintf(message, sizeof(message), "Disc: opendir failed (%d): %s", error, gameDataDir);
+                ps5_boot_stage("a", message);
+            }
+#endif
             if (dir)
             {
                 struct dirent* ent;
                 /* One found-path bucket per region (Region_USA/EUR/JPN). */
                 char regionPath[3][1024] = { { 0 }, { 0 }, { 0 } };
                 int  use;
+#ifdef __PROSPERO__
+                unsigned listedBins = 0;
+#endif
 
                 while ((ent = readdir(dir)) != NULL)
                 {
                     const char* nm = ent->d_name;
                     size_t      l  = strlen(nm);
+#ifdef __PROSPERO__
+                    if (l > 4 && strcasecmp(nm + l - 4, ".bin") == 0)
+#else
                     if (l > 4 && (strcmp(nm + l - 4, ".bin") == 0 || strcmp(nm + l - 4, ".BIN") == 0))
+#endif
                     {
                         int r;
+#ifdef __PROSPERO__
+                        ++listedBins;
+#endif
                         snprintf(path, sizeof(path), "%s/%s", gameDataDir, nm);
                         r = Pc_DetectRegionFromBin(path);
+#ifdef __PROSPERO__
+                        if (r < 0)
+                        {
+                            ps5_boot_stage("a", "Disc: BIN listed; could not read a recognized boot serial");
+                            ps5_boot_stage("a", path);
+                        }
+#endif
                         if (r >= Region_USA && r <= Region_JPN && !regionPath[r][0])
                             snprintf(regionPath[r], sizeof(regionPath[r]), "%s", path);
                     }
                 }
                 closedir(dir);
+#ifdef __PROSPERO__
+                if (!listedBins)
+                    ps5_boot_stage("a", "Disc: directory opened; listing returned no BIN names");
+#endif
 
                 if (want >= 0 && !regionPath[want][0])
                     continue; /* preferred region absent — auto fallback pass */
@@ -707,14 +753,24 @@ static const char* PcPort_FindGameDisc(const char* gameDataDir)
  * executable loading in their original phase of game initialization. */
 static int PcPort_LocateGameDisc(void)
 {
-    if (g_GameDiscPath[0] || PcPort_FindGameDisc(g_GameDataPath))
+    if (g_GameDiscPath[0])
         return 1;
 #ifdef __PROSPERO__
-    if (strcmp(g_Ps5Root, "/data/SilentHill/") != 0 &&
-        PcPort_FindGameDisc("/data/SilentHill/gamedata"))
+    /* A relative directory resolves to just one existing root. Probe each
+     * absolute directory so an empty writable gamedata cannot mask a disc. */
+    const int sharedFirst = strcmp(g_Ps5Root, "/data/SilentHill/") == 0;
+    const char* dirs[] = {
+        sharedFirst ? "/data/SilentHill/gamedata" : "/download0/gamedata",
+        sharedFirst ? "/download0/gamedata" : "/data/SilentHill/gamedata",
+        "/app0/gamedata"
+    };
+    if (strcmp(g_GameDataPath, "./gamedata") != 0 && PcPort_FindGameDisc(g_GameDataPath))
         return 1;
-    if (PcPort_FindGameDisc("/app0/gamedata"))
-        return 1;
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); ++i)
+        if (PcPort_FindGameDisc(dirs[i]))
+            return 1;
+#else
+    return PcPort_FindGameDisc(g_GameDataPath) != NULL;
 #endif
     return 0;
 }
