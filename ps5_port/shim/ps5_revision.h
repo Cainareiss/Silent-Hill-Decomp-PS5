@@ -1,0 +1,9 @@
+#ifndef SH_PS5_REVISION_H
+#define SH_PS5_REVISION_H
+
+#define SH_PS5_REVISION 14
+#define SH_PS5_STRINGIFY_VALUE(value) #value
+#define SH_PS5_STRINGIFY(value) SH_PS5_STRINGIFY_VALUE(value)
+#define SH_PS5_BUILD_LABEL "Silent Hill r" SH_PS5_STRINGIFY(SH_PS5_REVISION)
+
+#endif

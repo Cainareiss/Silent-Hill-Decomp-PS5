@@ -21,6 +21,11 @@ def required_env_path(name):
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
+revision_header = (HERE / "shim/ps5_revision.h").read_text()
+revision_match = re.search(r"^#define SH_PS5_REVISION ([1-9][0-9]{0,2})$", revision_header, re.MULTILINE)
+if not revision_match:
+    raise SystemExit("Expected a PS5 build revision between 1 and 999 in ps5_revision.h")
+REVISION = int(revision_match.group(1))
 PROFILE = os.environ.get("PS5_PROFILE", "2160p60")
 PROFILES = json.loads((HERE / "profiles.json").read_text())
 if PROFILE not in PROFILES:
@@ -160,8 +165,8 @@ def main():
     param["titleId"] = TITLE_ID
     param["conceptId"] = TITLE_ID[4:]
     param["contentId"] = f"UP9000-{TITLE_ID}_00-SILENTHILLPS5000"
-    param["contentVersion"] = "01.000.013"
-    param["localizedParameters"]["en-US"]["titleName"] = TITLE_NAME
+    param["contentVersion"] = f"01.000.{REVISION:03d}"
+    param["localizedParameters"]["en-US"]["titleName"] = f"{TITLE_NAME} (r{REVISION})"
     hfr_flags = 0x80040
     param["attribute3"] = (int(param.get("attribute3", 0)) & ~hfr_flags) | (hfr_flags if DISPLAY_FPS == 120 else 0)
     (OUT / "sce_sys/param.json").write_text(json.dumps(param, indent=2) + "\n")
@@ -244,6 +249,9 @@ def main():
               "PACBREW_STATIC_ARCHIVES", "APP_RUNTIME_MODULES"):
         env[k] = ""
     run("bash", script, "Folder", env=env, cwd=OUT)
+    boot_marker = f"Silent Hill r{REVISION}: main entered".encode()
+    if boot_marker not in (OUT / "build/eboot.elf").read_bytes():
+        raise SystemExit("The executable's boot marker does not match the package revision")
     app = OUT / "dist" / TITLE_ID
     run(sys.executable, HERE / "verify-load-layout.py", app / "eboot.bin")
     shutil.copytree(REPO / "pc_port/assets", app / "assets")

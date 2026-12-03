@@ -194,18 +194,23 @@ static _Noreturn void wait_for_close(void)
         pthread_cond_wait(&idle, &lock);
 }
 
+int ps5_notify(const char* message)
+{
+    struct Notification request = {{0}, {0}};
+    snprintf(request.message, sizeof(request.message), "%s", message);
+    return sceKernelSendNotificationRequest(0, &request, sizeof(request), 0);
+}
+
 _Noreturn void ps5_show_startup_screen(enum Ps5StartupIssue issue)
 {
     /* The system overlay can show the reason even if the title's video call
      * never returns or the television stays black during a mode switch. */
-    struct Notification request = {{0}, {0}};
     const char* message = "Silent Hill: falha de video. Consulte boot.log e use Fechar jogo no menu do PS5.";
     if (issue == PS5_STARTUP_NO_DISC)
         message = "Silent Hill: coloque seu disco .bin em gamedata ao lado de eboot.bin. Use Fechar jogo no menu do PS5.";
     else if (issue == PS5_STARTUP_DISC_OPEN_FAILURE)
         message = "Silent Hill: falha ao abrir o disco. Confira o caminho da BIN em boot.log.";
-    snprintf(request.message, sizeof(request.message), "%s", message);
-    int result = sceKernelSendNotificationRequest(0, &request, sizeof(request), 0);
+    int result = ps5_notify(message);
     log_result("system notification", result);
     ps5_boot_stage("a", "Opening native diagnostic video");
     present(issue);
