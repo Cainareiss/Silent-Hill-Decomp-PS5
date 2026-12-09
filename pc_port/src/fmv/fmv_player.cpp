@@ -13,6 +13,12 @@
 
 #include "fmv_player.h"
 #ifdef SH_PS5
+#include "ps5_trace.h"
+#define FMV_TRACE(label, a, b) SH_VALUES(label, a, b)
+#else
+#define FMV_TRACE(label, a, b) ((void)0)
+#endif
+#ifdef SH_PS5
 #include "../../../ps5_port/src/fmv_shim/ReadAVI.h"
 #else
 #include "ReadAVI.h"
@@ -1146,6 +1152,7 @@ static int PollSkipOrQuit(int* out_quit)
  * 0 on completion / user skip, -1 on open failure. */
 static int PlayFromBin(int table_idx, int max_frames)
 {
+    FMV_TRACE("FMV: abrir BIN (indice, limite)", table_idx, max_frames);
     const FmvFileEntry& e = s_fmvFiles[table_idx];
 
     FILE* bin = OpenDiscImage();
@@ -1198,6 +1205,7 @@ static int PlayFromBin(int table_idx, int max_frames)
 
     auto demuxOne = [&]() -> int {
         if (eof || ringCount >= FMV_PREROLL_FRAMES) return 0;
+        FMV_TRACE("FMV: ler STR (indice, fila)", table_idx, ringCount);
         int r = str_read_frame(&stream, bs, &info, &bs_halfwords);
         if (r <= 0) { eof = 1; return 0; } /* EOF or demux error */
 
@@ -1214,6 +1222,7 @@ static int PlayFromBin(int table_idx, int max_frames)
         }
         if (!slot.rgb) { eof = 1; return 0; }
 
+        FMV_TRACE("FMV: decodificar (largura, altura)", info.width, info.height);
         int mb = mdec_decode_frame(&ctx, (const uint8_t*)bs, bs_halfwords * 2u, slot.rgb);
         if (mb < 0) {
             /* Decode failure — emit a blank frame so timing still ticks. */
@@ -1281,12 +1290,14 @@ static int PlayFromBin(int table_idx, int max_frames)
         size_t bytes = (size_t)slot.w * slot.h * 3u;
         if (EnsureDecodeBuffer(bytes) == 0) {
             memcpy(s_decodeBuffer, slot.rgb, bytes);
+            FMV_TRACE("FMV: apresentar (indice, quadro)", table_idx, done_frames);
             DrawVideoFrame(slot.w, slot.h);
         }
 
         if (done_frames == 0) {
             s_fmvAudio.holdPaused = 0;
 #ifdef SH_PS5
+            FMV_TRACE("FMV: liberar audio (indice, quadro)", table_idx, done_frames);
             FmvAudioReleasePs5(&s_fmvAudio);
 #else
             if (s_fmvAudio.dev)
@@ -2437,6 +2448,7 @@ cleanup:
 
 extern "C" int FMV_Play(int file_idx, int max_frames)
 {
+    FMV_TRACE("FMV: iniciar (arquivo, limite)", file_idx, max_frames);
     int table_idx = file_idx - FIRST_XA_FILE_IDX;
     if (table_idx < 0 || table_idx >= (int)FMV_FILE_COUNT) {
         printf("[FMV] File index %d out of range (table_idx=%d)\n", file_idx, table_idx);

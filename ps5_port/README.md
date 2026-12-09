@@ -140,10 +140,41 @@ renderizador 3D. Se a pasta estiver vazia, o aplicativo usa a saída de vídeo
 do console para exibir as instruções. Para voltar ao menu, feche o aplicativo
 pelo botão PS. Copie o `.bin` e abra o jogo novamente.
 
-O arquivo `boot.log` é recriado a cada abertura e identifica a versão na primeira linha.
-O diagnóstico registra as pastas consultadas e o caminho do disco encontrado.
-Nas builds r16 em diante, o mesmo log também marca as etapas dos três primeiros
-frames de jogo, para localizar falhas que ocorram depois dos splash screens.
+## Relatório de falha da r17
+
+A atualização de diagnóstico requer o `eboot.bin` e o `trace.sym` da mesma
+compilação na raiz do título. Preserve os dados pessoais e os demais arquivos.
+O mapa de funções inclui um identificador de 32 caracteres e uma verificação
+CRC32. Se faltar ou não corresponder, o registro continua com endereços brutos.
+
+Envie somente `/data/SilentHill/boot.log` após a falha. Se o aplicativo tiver
+sido aberto novamente, a execução anterior fica em `boot.previous.log`.
+Quando a raiz usada for `/download0/`, procure os mesmos nomes nessa pasta.
+A primeira linha identifica a revisão. A segunda é uma amostra atualizada
+a cada 250 ms de atividade, independente do histórico de texto.
+
+- `[CRASH]` identifica um sinal fatal recebido pelo processo. `si_addr` é o
+  endereço informado pelo sistema e pode ser diferente da instrução executada.
+- `[PC]` registra duas interpretações do contexto de CPU. O layout FreeBSD do
+  SDK e o deslocamento 224 observado em outro firmware podem divergir. Os
+  nomes são candidatos dentro de intervalos conhecidos do executável.
+- `[PILHA]` mostra chamadas ainda ativas nos 15 módulos instrumentados da
+  thread principal. A exceção pode ter ocorrido em outra thread. Funções
+  embutidas pelo compilador e chamadas externas podem não aparecer.
+- `[HISTORICO]` guarda até 64 marcos recentes. A ordem é dada por `#`, e
+  `a` e `b` seguem a descrição da operação. O registro de rotina é limitado
+  a 12 mil linhas de estado e progresso por sessão.
+- `[SEM PROGRESSO]` indica cinco segundos sem um novo marco e registra o
+  histórico da espera. O monitor não encerra o jogo. `[RETOMADA]` indica
+  que voltou a haver atividade.
+- `[ASSERT]`, `[ALERTA]`, `[ABORT]` e `[SAIDA]` registram condições
+  observadas pelo aplicativo. Um índice fora da tabela de estados dispara
+  um aborto identificado antes de qualquer chamada por ponteiro inválido.
+
+Se o sistema encerrar o processo sem entregar um sinal, ou se a escrita
+falhar, pode faltar o bloco final. Nesse caso o último marco só indica até
+onde foi possível observar a execução. O monitor não é um depurador da GPU.
+
 Se o console tiver dificuldade em listar a pasta, use o nome `disc.bin`
 para a imagem BIN de setores de 2352 bytes do seu disco. O título tenta abrir
 esse nome diretamente e lê a região do arquivo.

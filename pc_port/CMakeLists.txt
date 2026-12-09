@@ -192,10 +192,30 @@ if(SH_PS5)
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_paths.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_exit.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_main.c"
+        "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_trace.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_startup_screen.c")
     list(FILTER PC_PORT_SOURCES EXCLUDE REGEX "/fmv/ReadAVI\\.cpp$")
     list(APPEND PC_PORT_SOURCES "${CMAKE_SOURCE_DIR}/../ps5_port/src/fmv_shim/ReadAVI_ps5.cpp")
     set_source_files_properties("${CMAKE_SOURCE_DIR}/src/fmv/fmv_player.cpp" PROPERTIES COMPILE_OPTIONS "-fexceptions")
+    # Trace the title thread without walking a damaged stack in a signal handler.
+    # Exclude the recorder, allocator, third-party libraries and hot inner loops.
+    set_property(SOURCE
+        "${CMAKE_SOURCE_DIR}/src/main_pc.c"
+        "${CMAKE_SOURCE_DIR}/src/warning_screen.c"
+        "${CMAKE_SOURCE_DIR}/src/fmv/fmv_player.cpp"
+        "${CMAKE_SOURCE_DIR}/src/texpack_lazy.c"
+        "${DECOMP_DIR}/src/bodyprog/sys/game_main.c"
+        "${DECOMP_DIR}/src/bodyprog/events/title.c"
+        "${DECOMP_DIR}/src/bodyprog/events/game_sys_states.c"
+        "${DECOMP_DIR}/src/bodyprog/sound/sd_call.c"
+        "${DECOMP_DIR}/src/bodyprog/gfx/world_draw.c"
+        "${DECOMP_DIR}/src/screens/b_konami/b_konami.c"
+        "${DECOMP_DIR}/src/screens/stream/stream.c"
+        "${DECOMP_DIR}/src/screens/saveload/saveload.c"
+        "${DECOMP_DIR}/src/main/fsqueue_1.c"
+        "${DECOMP_DIR}/src/main/fsqueue_2.c"
+        "${DECOMP_DIR}/src/main/fsqueue_3.c"
+        APPEND PROPERTY COMPILE_OPTIONS -finstrument-functions-after-inlining)
 endif()
 # Exclude map overlay stub since we now compile map0_s00 which provides g_MapOverlayHeader
 list(FILTER PC_PORT_SOURCES EXCLUDE REGEX "map_overlay_stub\\.c$")

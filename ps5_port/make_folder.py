@@ -3,6 +3,8 @@ import json
 import os
 import re
 import shlex
+import secrets
+from trace_symbols import write_symbols
 import shutil
 import subprocess
 import sys
@@ -153,6 +155,14 @@ def main():
         if shim_text.count(old) != 1:
             raise SystemExit(f"unexpected ps5-opengl runtime shim: {old}")
         shim_text = shim_text.replace(old, new)
+    build_id = secrets.token_hex(16)
+    (OUT / "src/trace_id.c").write_text(f'const char ps5_trace_build_id[] = "{build_id}";\n')
+    assert_hook = '  fprintf(stderr, "assertion failed:'
+    if shim_text.count(assert_hook) != 1:
+        raise SystemExit("unexpected runtime assertion handler")
+    shim_text = shim_text.replace(assert_hook,
+        '  extern void ps5_trace_assert(const char*, const char*, int, const char*);\n'
+        '  ps5_trace_assert(function, file, line, expression);\n' + assert_hook)
     runtime_shims.write_text(shim_text)
     shutil.copy2(OUT / "tooling/native/ps5-pie.ld", OUT / "tooling/native/ps5-pie-base.ld")
     for n in ("ps5-pie.ld", "app-symbols.map"):
@@ -201,7 +211,7 @@ def main():
                   "--eh-frame-hdr --wrap=malloc --wrap=calloc --wrap=realloc --wrap=free "
                   "--wrap=posix_memalign --wrap=malloc_usable_size "
                   "--wrap=fopen --wrap=open --wrap=stat --wrap=lstat --wrap=access --wrap=opendir --wrap=readdir --wrap=closedir "
-                  "--wrap=mkdir --wrap=remove --wrap=unlink --wrap=rmdir --wrap=rename --wrap=getcwd --wrap=exit --wrap=_Exit \\")):
+                  "--wrap=mkdir --wrap=remove --wrap=unlink --wrap=rmdir --wrap=rename --wrap=getcwd --wrap=abort --wrap=exit --wrap=_Exit \\")):
         assert t.count(a) == 1, a
         t = t.replace(a, b)
     script.write_text(t)
@@ -253,6 +263,7 @@ def main():
     if boot_marker not in (OUT / "build/eboot.elf").read_bytes():
         raise SystemExit("The executable's boot marker does not match the package revision")
     app = OUT / "dist" / TITLE_ID
+    write_symbols(OUT / "build/llvm-pie.elf", app / "trace.sym", build_id)
     run(sys.executable, HERE / "verify-load-layout.py", app / "eboot.bin")
     shutil.copytree(REPO / "pc_port/assets", app / "assets")
     listing = sorted(p.relative_to(app / "assets").as_posix() for p in (app / "assets").rglob("*") if p.is_file())
@@ -269,6 +280,7 @@ def main():
     (app / "PS5_BUILD_INFO.txt").write_text(
         "Silent Hill Decomp - unofficial PS5 native port\n"
         f"source_commit={build_commit}\n"
+        f"diagnostic_build={build_id}\n"
         f"content_version={param['contentVersion']}\n"
         f"profile={PROFILE}\n"
         f"display={DISPLAY_WIDTH}x{DISPLAY_HEIGHT}@{DISPLAY_FPS}\n"

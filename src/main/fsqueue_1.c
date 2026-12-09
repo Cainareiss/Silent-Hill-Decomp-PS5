@@ -1,4 +1,7 @@
 #include "gpu.h"
+#ifdef __PROSPERO__
+#include "ps5_trace.h"
+#endif
 #ifdef SH_PC_PORT
 #include "sh_log.h"
 #include <stdio.h>
@@ -292,6 +295,9 @@ void Fs_QueueUpdate(void)
                        g_FsQueue.read.idx, (void*)tick->info, (int)tick->operation,
                        (int)tick->postLoad, (int)tick->allocate,
                        (void*)tick->data, (void*)tick->externalData);
+#ifdef __PROSPERO__
+                ps5_trace_problem("fila de disco corrompida: read-cursor", g_FsQueue.read.idx, g_FsQueue.last.idx);
+#endif
                 FsQueue_DumpEntryHex("read-cursor", g_FsQueue.read.idx, tick);
                 g_FsQueue.state       = 0;
                 g_FsQueue.resetTimer0 = 0;
@@ -305,10 +311,16 @@ void Fs_QueueUpdate(void)
         switch (tick->operation)
         {
             case FsQueueOp_Seek:
+#ifdef __PROSPERO__
+                SH_VALUES("disco: busca (arquivo, fase)", tick->info - g_FileTable, g_FsQueue.state);
+#endif
                 temp = Fs_QueueUpdateSeek(tick);
                 break;
 
             case FsQueueOp_Read:
+#ifdef __PROSPERO__
+                SH_VALUES("disco: leitura (arquivo, fase)", tick->info - g_FileTable, g_FsQueue.state);
+#endif
                 temp = Fs_QueueUpdateRead(tick);
                 break;
         }
@@ -341,12 +353,18 @@ void Fs_QueueUpdate(void)
         {
             extern void FsQueue_DumpEntryHex(const char* tag, int idx, const s_FsQueueEntry* e);
             SH_DBG("[FSQ-CORRUPT] postload idx=%d info=%p — skipping", g_FsQueue.postLoad.idx, (void*)tick->info);
+#ifdef __PROSPERO__
+            ps5_trace_problem("fila de disco corrompida: postload-cursor", g_FsQueue.postLoad.idx, g_FsQueue.last.idx);
+#endif
             FsQueue_DumpEntryHex("postload-cursor", g_FsQueue.postLoad.idx, tick);
             g_FsQueue.postLoadState = FsQueuePostLoadState_Init;
             temp                    = ++g_FsQueue.postLoad.idx;
             g_FsQueue.postLoad.ptr  = g_FsQueue.entries + (temp & (FS_QUEUE_LENGTH - 1));
             return;
         }
+#endif
+#ifdef __PROSPERO__
+        SH_VALUES("disco: pos-carga (arquivo, fase)", tick->info - g_FileTable, g_FsQueue.postLoadState);
 #endif
         temp = Fs_QueueUpdatePostLoad(tick);
         if (temp == true)

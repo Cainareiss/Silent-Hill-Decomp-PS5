@@ -1,0 +1,13 @@
+--- a/src/platform.h
++++ b/src/platform.h
+@@ -37,2 +37,3 @@
+ void PsyX_BootSdlError(const char* operation);
++void ps5_trace_mark(const char*, int, int);
+ #ifdef __cplusplus
+@@ -41,4 +42,5 @@
+ #define PSYX_BOOT_STAGE(text) ps5_boot_stage("a", text)
+-/* Frame checkpoints run on the render thread. Write each one only once. */
++/* Publish every visit to RAM, print only the first one at boot. */
+ #define PSYX_BOOT_ONCE(stage) do {               \
++    ps5_trace_mark("" stage, 0, 0);             \
+     static int reported;                        \

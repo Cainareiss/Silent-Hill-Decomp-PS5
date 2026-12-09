@@ -1,0 +1,26 @@
+#ifndef SH_PS5_TRACE_H
+#define SH_PS5_TRACE_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+void ps5_trace_start(const char *root);
+void ps5_trace_watch(void);
+void ps5_trace_finish(const char *reason, int status);
+void ps5_trace_frame(int state, const int *steps, int system, int buffer);
+void ps5_trace_state(int state, const int *steps, int system, int buffer);
+/* The ring retains the label pointer. Only static string literals are valid. */
+void ps5_trace_mark(const char *label, int a, int b);
+void ps5_trace_problem(const char *reason, int a, int b);
+void ps5_trace_assert(const char *function, const char *file, int line, const char *expr);
+#ifdef __cplusplus
+}
+#endif
+#ifdef __PROSPERO__
+#define SH_MARK(label) ps5_trace_mark("" label, 0, 0)
+#define SH_VALUES(label,a,b) ps5_trace_mark("" label, (int)(a), (int)(b))
+#else
+#define SH_MARK(label) ((void)0)
+#define SH_VALUES(label,a,b) ((void)0)
+#endif
+#endif

@@ -16,6 +16,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include "ps5_startup_screen.h"
+#include "ps5_trace.h"
 #include <unistd.h>
 #include "dbg_overlay.h"
 void ps5_boot_stage(const char* mode, const char* stage);
@@ -1345,6 +1346,8 @@ int main(int argc, char* argv[])
     /* Initialize PsyCross (creates SDL2 window + OpenGL context) */
     SH_LOG("Initializing PsyCross (SDL2 + OpenGL)...");
 #ifdef __PROSPERO__
+    ps5_trace_watch();
+    SH_MARK("inicializacao de video");
     ps5_boot_stage("a", "Starting renderer");
 #endif
     PsyX_Initialise("Silent Hill", windowWidth, windowHeight, g_PcConfig.fullscreen);
