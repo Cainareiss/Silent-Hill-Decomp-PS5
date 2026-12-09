@@ -62,6 +62,13 @@ export PS5_PROFILES_ROOT=/caminho/perfis
 Também é possível informar diretamente `PS5_OPENGL_PREFIX` e
 `PS5_SDL_PREFIX`. Nesse caso, ambos precisam pertencer ao perfil escolhido.
 
+Para gerar SDL2 com o SDK de modos dinâmicos, aplique
+`git apply --unidiff-zero ps5_port/SDL2-runtime-display.patch` na raiz do
+checkout do PS5 OpenGL antes de compilar SDL2. Defina
+`SH_PS5_DISPLAY_WIDTH`, `SH_PS5_DISPLAY_HEIGHT` e
+`SH_PS5_DISPLAY_FPS` para o mesmo perfil do jogo; o builder agora grava essa
+seleção no receipt e valida o perfil que foi compilado.
+
 ## Ícone, fundo e tema do menu
 
 Para montar uma cópia com a sua apresentação, prepare estes quatro arquivos em uma pasta privada, fora do repositório e da pasta de build.
@@ -135,6 +142,8 @@ pelo botão PS. Copie o `.bin` e abra o jogo novamente.
 
 O arquivo `boot.log` é recriado a cada abertura e identifica a versão na primeira linha.
 O diagnóstico registra as pastas consultadas e o caminho do disco encontrado.
+Nas builds r16 em diante, o mesmo log também marca as etapas dos três primeiros
+frames de jogo, para localizar falhas que ocorram depois dos splash screens.
 Se o console tiver dificuldade em listar a pasta, use o nome `disc.bin`
 para a imagem BIN de setores de 2352 bytes do seu disco. O título tenta abrir
 esse nome diretamente e lê a região do arquivo.

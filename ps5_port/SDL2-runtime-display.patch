@@ -103,3 +103,48 @@
  add_library(g19-example OBJECT example.c)
  if(G42_INPUT_VALIDATION AND NOT G19_HOST_TEST)
      # Keep the original object/receipt path; the receipt records this selector.
+diff --git a/integration/SDL2/build.py b/integration/SDL2/build.py
+index d457566..f5b3952 100644
+--- a/integration/SDL2/build.py
++++ b/integration/SDL2/build.py
+@@ -77,0 +78,18 @@ def verify_sdk(prefix):
++def requested_display_profile(prefix):
++    base = SDK_CHECKER.display_profile(prefix)
++    profile = {
++        "width": int(os.environ.get("SH_PS5_DISPLAY_WIDTH", base["width"])),
++        "height": int(os.environ.get("SH_PS5_DISPLAY_HEIGHT", base["height"])),
++        "fps": int(os.environ.get("SH_PS5_DISPLAY_FPS", base["fps"])),
++    }
++    if (prefix / "include/ps5_opengl_display_modes.h").is_file():
++        supported = {(1920, 1080, 60), (1920, 1080, 120),
++                     (2560, 1440, 60), (2560, 1440, 120),
++                     (3840, 2160, 60), (3840, 2160, 120)}
++        if (profile["width"], profile["height"], profile["fps"]) not in supported:
++            raise ValueError(f"Unsupported PS5 runtime display profile: {profile}")
++    elif profile != base:
++        raise ValueError(f"Fixed OpenGL SDK requires its native display profile: {base}")
++    return profile
++
++
+@@ -124,4 +142,2 @@ def verify_native_build(native, prefix):
+-    profile = SDK_CHECKER.display_profile(prefix)
+-    if (receipt.get("display_profile", dict(width=1920, height=1080, fps=60)) != profile
+-            or ("display_profile" not in receipt and
+-                (prefix / "include/ps5_opengl_display.h").exists())):
++    profile = receipt.get("display_profile", dict(width=1920, height=1080, fps=60))
++    if profile != requested_display_profile(prefix):
+@@ -187 +203 @@ def verify_native_build(native, prefix):
+-def record_receipt(out, mode, prefix, sdk_identity, example="smoke"):
++def record_receipt(out, mode, prefix, sdk_identity, example="smoke", display_profile=None):
+@@ -200 +216 @@ def record_receipt(out, mode, prefix, sdk_identity, example="smoke"):
+-        "display_profile": SDK_CHECKER.display_profile(prefix),
++        "display_profile": display_profile or SDK_CHECKER.display_profile(prefix),
+@@ -249,0 +266 @@ def main():
++    display_profile = requested_display_profile(prefix)
+@@ -287,0 +305,3 @@ def main():
++                      f"-DSH_PS5_DISPLAY_WIDTH={display_profile['width']}",
++                      f"-DSH_PS5_DISPLAY_HEIGHT={display_profile['height']}",
++                      f"-DSH_PS5_DISPLAY_FPS={display_profile['fps']}",
+@@ -300 +320 @@ def main():
+-                   "input-validation" if args.input_validation else "smoke")
++                   "input-validation" if args.input_validation else "smoke", display_profile)

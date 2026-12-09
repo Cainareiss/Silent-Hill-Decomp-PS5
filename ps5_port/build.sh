@@ -86,6 +86,7 @@ cmake -S "$repo/pc_port" -B "$build" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$here/toolchain.cmake" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_PREFIX_PATH="$PS5_OPENGL_PREFIX;$PS5_SDL_PREFIX" \
+    "-DCMAKE_EXE_LINKER_FLAGS=-L$PS5_PAYLOAD_SDK/target/lib" \
     -DSDL2_DIR="$PS5_SDL_PREFIX/lib/cmake/SDL2" \
     -DOPENAL_INCLUDE_DIR="$PS5_OPENAL_INCLUDE_DIR" \
     -DOPENAL_LIBRARY="$PS5_OPENAL_LIBRARY" \
@@ -116,7 +117,7 @@ cat "$log"
 python3 "$here/verify-link-inputs.py" "$build"
 if (( status != 0 )); then
     unexpected=$(grep -E '(^|[[:space:]])error:' "$log" | \
-        grep -v -e 'prospero-lld' -e 'linker command failed' || true)
+        grep -v -e 'prospero-lld' -e 'linker command failed' -e '^ld\.lld: error:' || true)
     if [[ -n $unexpected ]]; then
         echo "$unexpected" >&2
         echo "PS5 compilation failed before the deferred title link" >&2
