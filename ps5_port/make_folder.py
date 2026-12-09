@@ -112,6 +112,19 @@ def link_inputs():
     return objs, archives
 
 
+def verify_trace_io(objs):
+    # The game links PS1 memory-card functions with these POSIX names.
+    # Inspect the recorder alone, before --wrap and the final link hide them.
+    trace, = [p for p in objs if p.name in ("ps5_trace.c.obj", "ps5_trace.c.o")]
+    listing = run("llvm-nm", "--undefined-only", trace, capture_output=True, text=True).stdout
+    imports = {line.split()[-1] for line in listing.splitlines() if line.strip()}
+    reserved = {"open", "write", "read", "close", "rename", "lseek", "pwrite"}
+    unsafe = imports & (reserved | {"__real_" + name for name in reserved})
+    missing = {"sceKernelOpen", "sceKernelWrite", "__real_fopen"} - imports
+    if unsafe or missing:
+        raise SystemExit(f"Invalid diagnostic I/O: conflicting={sorted(unsafe)}, missing={sorted(missing)}")
+
+
 def main():
     verify_display_profile()
     presentation = None
@@ -126,6 +139,7 @@ def main():
     if OUT.exists():
         shutil.rmtree(OUT)
     objs, archives = link_inputs()
+    verify_trace_io(objs)
     OUT.mkdir(parents=True)
     for d in ("runtime", "sce_sys", "tooling", "tools"):
         shutil.copytree(TEMPLATE / d, OUT / d)

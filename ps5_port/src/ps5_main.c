@@ -12,15 +12,18 @@ const size_t ps5_opengl_heap_size = 1024u * 1024u * 1024u;
 
 int sh_game_main(int argc, char** argv);
 void ps5_install_assets(void);
-void ps5_select_writable_root(void);
+int ps5_select_writable_root(void);
 extern const char* g_Ps5Root;
 
 int main(int argc, char** argv)
 {
     char launch[160];
-    ps5_select_writable_root();
-    ps5_trace_start(g_Ps5Root);
-    snprintf(launch, sizeof(launch), SH_PS5_BUILD_LABEL " - Log: %sboot.log", g_Ps5Root);
+    if (ps5_select_writable_root()) {
+        snprintf(launch, sizeof(launch), SH_PS5_BUILD_LABEL " - Log: %sboot.log", g_Ps5Root);
+        ps5_trace_start();
+    } else {
+        snprintf(launch, sizeof(launch), SH_PS5_BUILD_LABEL " - Falha ao gravar boot.log em /data/SilentHill e /download0");
+    }
     ps5_notify(launch);
     SH_MARK("instalacao de recursos");
     ps5_install_assets();

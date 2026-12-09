@@ -18,6 +18,15 @@
 
 extern const char ps5_trace_build_id[];
 extern int sceKernelUsleep(unsigned);
+/* PsyCross defines open/write/close/rename for PS1 memory cards. Even
+ * __real_open would resolve to that implementation under --wrap=open. */
+extern FILE *__real_fopen(const char *, const char *);
+extern int sceKernelOpen(const char *, int, unsigned short);
+extern int sceKernelRename(const char *, const char *);
+extern int sceKernelClose(int);
+extern ssize_t sceKernelWrite(int, const void *, size_t);
+extern ssize_t sceKernelPwrite(int, const void *, size_t, off_t);
+extern int sceKernelFsync(int);
 #define GET(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
 #define PUT(x,v) __atomic_store_n(&(x),(v),__ATOMIC_RELEASE)
 #define INC(x) __atomic_add_fetch(&(x),1,__ATOMIC_RELAXED)
@@ -32,7 +41,10 @@ static Event recent[HISTORY];
 static unsigned cursor, frame, in_fault, stopped, lines;
 static int state = -1, step[3], system_id, buffer_id;
 static int log_fd = -1, snapshot_fd = -1;
-static off_t snapshot_at;
+static char log_path[192];
+static const char title[] = SH_PS5_BUILD_LABEL ": main entered\n";
+static int kept_previous;
+static const off_t snapshot_at = sizeof(title)-1;
 static unsigned char alt_stack[96 * 1024] __attribute__((aligned(64)));
 static struct sigaction default_action;
 static uint64_t start_ms;
@@ -57,14 +69,24 @@ static uint64_t elapsed(void) {
     uint64_t t = now_ms();
     return t >= start_ms ? t - start_ms : 0;
 }
-static void emit(const char *s, size_t n) {
+/* Return the length actually written. Never call stdio from a signal. */
+static size_t emit(const char *s, size_t n) {
     int fd = GET(log_fd);
-    if (fd < 0) return;
-    while (n) {
-        ssize_t sent = write(fd,s,n);
-        if (sent <= 0) return;
-        s += sent;
-        n -= (size_t)sent;
+    size_t done = 0;
+    while (fd >= 0 && done < n) {
+        ssize_t sent = sceKernelWrite(fd,s+done,n-done);
+        if (sent <= 0 || (size_t)sent > n-done) break;
+        done += (size_t)sent;
+    }
+    return done;
+}
+static void append_normal(const char *s, size_t n) {
+    size_t done = emit(s,n);
+    if (done == n || !log_path[0]) return;
+    FILE *out = __real_fopen(log_path,"ab");
+    if (out) {
+        fwrite(s+done,1,n-done,out);
+        fclose(out);
     }
 }
 static void note(const char *msg) {
@@ -72,7 +94,7 @@ static void note(const char *msg) {
     char line[640];
     int saved = errno;
     int n = snprintf(line,sizeof(line),"[+%llums] %.585s\n",(unsigned long long)elapsed(),msg);
-    if (n > 0 && (size_t)n < sizeof(line)) emit(line,(size_t)n);
+    if (n > 0 && (size_t)n < sizeof(line)) append_normal(line,(size_t)n);
     errno = saved;
 }
 void ps5_boot_stage(const char *mode, const char *stage) {
@@ -360,6 +382,7 @@ static void install_handlers(void) {
     alt.ss_sp=alt_stack;
     alt.ss_size=sizeof(alt_stack);
     action.sa_flags=SA_SIGINFO;
+    note("[SINAIS] Preparando pilha alternativa");
     if (!sigaltstack(&alt,NULL)) action.sa_flags |= SA_ONSTACK;
     else note("[AVISO] Pilha alternativa indisponivel");
     action.sa_sigaction=crash;
@@ -368,6 +391,9 @@ static void install_handlers(void) {
     sigemptyset(&default_action.sa_mask);
     unsigned active=0;
     for (unsigned i=0; i<sizeof(signals)/sizeof(*signals); ++i) {
+        char stage[64];
+        snprintf(stage,sizeof(stage),"[SINAIS] Registrando sinal %d",signals[i]);
+        note(stage);
         if (sigaction(signals[i],&action,NULL)) {
             int err=errno;
             ps5_trace_problem("sigaction falhou (sinal, errno)",signals[i],err);
@@ -388,8 +414,8 @@ static void snapshot(const char *message) {
     if (n<0) return;
     if ((size_t)n<sizeof(row)) memset(row+n,' ',sizeof(row)-(size_t)n);
     row[sizeof(row)-1]='\n';
-    if (pwrite(snapshot_fd,row,sizeof(row),snapshot_at) != sizeof(row)) {
-        close(snapshot_fd);
+    if (sceKernelPwrite(snapshot_fd,row,sizeof(row),snapshot_at) != sizeof(row)) {
+        sceKernelClose(snapshot_fd);
         snapshot_fd=-1;
         note("[AVISO] Amostra periodica indisponivel");
     }
@@ -453,7 +479,7 @@ static void *watchdog(void *unused) {
 }
 void ps5_trace_watch(void) {
     static int running;
-    if (running || log_fd<0) return;
+    if (running || !log_path[0]) return;
     pthread_t t;
     int err=pthread_create(&t,NULL,watchdog,NULL);
     if (err) { ps5_trace_problem("monitor indisponivel",err,0); return; }
@@ -461,36 +487,69 @@ void ps5_trace_watch(void) {
     pthread_detach(t);
     note("[MONITOR] Amostra de 250 ms, aviso apos 5 s sem marco novo");
 }
-void ps5_trace_start(const char *root) {
-    char path[192], prev[192], line[256];
-    snprintf(path,sizeof(path),"%sboot.log",root);
-    snprintf(prev,sizeof(prev),"%sboot.previous.log",root);
-    start_ms=now_ms();
-    PUT(owner,pthread_self());
-    int rotated=rename(path,prev)==0 || errno==ENOENT;
-    int fd=open(path,O_WRONLY|O_APPEND|O_CREAT,0666);
-    if (fd<0) return;
-    PUT(log_fd,fd);
-    static const char title[]=SH_PS5_BUILD_LABEL ": main entered\n";
-    emit(title,sizeof(title)-1);
-    if (!rotated) note("[AVISO] Sessao anterior mantida acima");
-    snapshot_at=lseek(fd,0,SEEK_END);
-    if (snapshot_at>=0) {
-        char row[SNAPSHOT_SIZE];
-        memset(row,' ',sizeof(row));
-        row[sizeof(row)-1]='\n';
-        if (write(fd,row,sizeof(row))==sizeof(row)) {
-            snapshot_fd=open(path,O_WRONLY);
-            snapshot("inicializacao");
+/* The writability check is the first real record. Close it before using
+ * time, threads, signals or the symbol map. Never rotate a zero-byte log
+ * over a useful previous session, and append if rotation was denied. */
+int ps5_trace_begin(const char *root) {
+    char path[sizeof(log_path)], prev[192];
+    int p=snprintf(path,sizeof(path),"%sboot.log",root);
+    int q=snprintf(prev,sizeof(prev),"%sboot.previous.log",root);
+    if (p<0 || (size_t)p>=sizeof(path) || q<0 || (size_t)q>=sizeof(prev)) return 0;
+    FILE *old=__real_fopen(path,"rb");
+    int keep = !old && errno!=ENOENT;
+    if (old) {
+        int empty=fgetc(old)==EOF && feof(old);
+        fclose(old);
+        keep = !empty && sceKernelRename(path,prev)!=0;
+    }
+    FILE *out=__real_fopen(path,keep ? "ab" : "wb");
+    if (!out) return 0;
+    int ok=(!keep || fputc('\n',out)!=EOF) && fwrite(title,1,sizeof(title)-1,out)==sizeof(title)-1;
+    if (fclose(out)!=0 || !ok) return 0;
+    memcpy(log_path,path,(size_t)p+1);
+    kept_previous=keep;
+    return 1;
+}
+void ps5_trace_start(void) {
+    char line[320];
+    int fd=sceKernelOpen(log_path,O_WRONLY|O_APPEND,0);
+    if (fd>=0) {
+        PUT(log_fd,fd);
+        /* The sample must never overwrite an older session or the header. */
+        if (!kept_previous) {
+            char row[SNAPSHOT_SIZE];
+            memset(row,' ',sizeof(row));
+            row[sizeof(row)-1]='\n';
+            if (emit(row,sizeof(row))==sizeof(row))
+                snapshot_fd=sceKernelOpen(log_path,O_WRONLY,0);
+        }
+        static const char test[]="[IO] Escrita nativa do PS5 confirmada\n";
+        if (emit(test,sizeof(test)-1)!=sizeof(test)-1) {
+            PUT(log_fd,-1);
+            sceKernelClose(fd);
+            if (snapshot_fd>=0) sceKernelClose(snapshot_fd);
+            snapshot_fd=-1;
         }
     }
+    if (GET(log_fd)<0) {
+        snprintf(line,sizeof(line),"\n[IO] Falha na %s nativa (retorno=%d). Usando stdio sem captura de sinais.\n",
+                 fd<0 ? "abertura" : "escrita",fd<0 ? fd : -1);
+        append_normal(line,strlen(line));
+    }
+    start_ms=now_ms();
+    PUT(owner,pthread_self());
+    if (kept_previous) note("[AVISO] Sessao anterior mantida acima");
+    if (snapshot_fd>=0) snapshot("inicializacao");
+    else note("[AVISO] Sem amostra fixa. Historico de progresso habilitado.");
     snprintf(line,sizeof(line),"[SESSAO] build=%.32s perfil=%dx%d@%d inicio=%lld arquivo=%s",
              ps5_trace_build_id,SH_PS5_DISPLAY_WIDTH,SH_PS5_DISPLAY_HEIGHT,SH_PS5_DISPLAY_FPS,
-             (long long)time(NULL),path);
+             (long long)time(NULL),log_path);
     note(line);
     ps5_trace_mark("instalacao do diagnostico",0,0);
-    note("[DIAGNOSTICO] Instalando captura de sinais");
-    install_handlers();
+    if (GET(log_fd)>=0) {
+        note("[DIAGNOSTICO] Instalando captura de sinais");
+        install_handlers();
+    }
     note("[DIAGNOSTICO] Sem CRASH ou SAIDA, a amostra indica apenas a ultima atividade observada.");
     note(load_map() ? "[SIMBOLOS] Mapa conferido para esta compilacao" :
                       "[SIMBOLOS] trace.sym ausente, invalido ou de outra compilacao");
@@ -502,7 +561,7 @@ void ps5_trace_finish(const char *reason, int status) {
     char row[256];
     snprintf(row,sizeof(row),"[SAIDA] %s codigo=%d quadro=%u estado=%s",reason,status,GET(frame),state_name(GET(state)));
     note(row);
-    if (log_fd>=0) fsync(log_fd);
+    if (GET(log_fd)>=0) sceKernelFsync(GET(log_fd));
 }
 void ps5_trace_assert(const char *function, const char *file, int line, const char *expr) {
     char msg[560];

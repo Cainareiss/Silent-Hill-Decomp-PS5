@@ -4,7 +4,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-void ps5_trace_start(const char *root);
+int ps5_trace_begin(const char *root);
+void ps5_trace_start(void);
 void ps5_trace_watch(void);
 void ps5_trace_finish(const char *reason, int status);
 void ps5_trace_frame(int state, const int *steps, int system, int buffer);

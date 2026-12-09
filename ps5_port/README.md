@@ -140,7 +140,17 @@ renderizador 3D. Se a pasta estiver vazia, o aplicativo usa a saída de vídeo
 do console para exibir as instruções. Para voltar ao menu, feche o aplicativo
 pelo botão PS. Copie o `.bin` e abra o jogo novamente.
 
-## Relatório de falha da r17
+## Relatório de falha da r18
+
+Na r17, o teste de acesso criava um arquivo vazio e a abertura seguinte
+usava a função de cartão de memória do PS1. A r18 grava a identificação
+da versão e fecha o arquivo antes de iniciar o monitor. O empacotamento
+verifica se o gravador evita os nomes reservados pelo emulador.
+
+Procure `[IO] Escrita nativa do PS5 confirmada`. Se a abertura ou a escrita
+nativa falhar, o aplicativo usa a biblioteca padrão para as etapas normais
+e desativa a captura de sinais. O aviso aparece no mesmo arquivo. Se as
+duas pastas recusarem o cabeçalho, uma notificação informa a falha.
 
 A atualização de diagnóstico requer o `eboot.bin` e o `trace.sym` da mesma
 compilação na raiz do título. Preserve os dados pessoais e os demais arquivos.
@@ -150,8 +160,10 @@ CRC32. Se faltar ou não corresponder, o registro continua com endereços brutos
 Envie somente `/data/SilentHill/boot.log` após a falha. Se o aplicativo tiver
 sido aberto novamente, a execução anterior fica em `boot.previous.log`.
 Quando a raiz usada for `/download0/`, procure os mesmos nomes nessa pasta.
-A primeira linha identifica a revisão. A segunda é uma amostra atualizada
-a cada 250 ms de atividade, independente do histórico de texto.
+A primeira linha identifica a revisão. Quando disponível, a segunda é uma
+amostra atualizada a cada 250 ms de atividade. Se a rotação falhar, a
+sessão nova é acrescentada ao final, sem sobrescrever a anterior. Nesse
+caso procure a última ocorrência de `Silent Hill r18: main entered`.
 
 - `[CRASH]` identifica um sinal fatal recebido pelo processo. `si_addr` é o
   endereço informado pelo sistema e pode ser diferente da instrução executada.

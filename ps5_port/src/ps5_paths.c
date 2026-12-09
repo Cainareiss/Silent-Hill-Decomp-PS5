@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #include "sh_log.h"
+#include "ps5_trace.h"
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -32,15 +33,13 @@ int __real_rename(const char* from, const char* to);
 
 /* Prefer the existing installation when writable. The shell's ordinary writable
  * mount also supports a title which can only read its packaged disc. */
-void ps5_select_writable_root(void)
+int ps5_select_writable_root(void)
 {
-    FILE* probe;
     __real_mkdir("/data/SilentHill", 0777);
-    probe = __real_fopen("/data/SilentHill/boot.log", "a");
-    if (probe)
-        fclose(probe);
-    else
-        g_Ps5Root = k_DownloadRoot;
+    if (ps5_trace_begin(k_DataRoot))
+        return 1;
+    g_Ps5Root = k_DownloadRoot;
+    return ps5_trace_begin(k_DownloadRoot);
 }
 
 static const char* fix(const char* path, char* buf, size_t size)
