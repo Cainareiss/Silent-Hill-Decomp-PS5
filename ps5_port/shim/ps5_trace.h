@@ -12,6 +12,8 @@ void ps5_trace_frame(int state, const int *steps, int system, int buffer);
 void ps5_trace_state(int state, const int *steps, int system, int buffer);
 /* The ring retains the label pointer. Only static string literals are valid. */
 void ps5_trace_mark(const char *label, int a, int b);
+/* Persist a transition immediately, even if the process dies before sampling. */
+void ps5_trace_checkpoint(const char *label, int a, int b);
 void ps5_trace_problem(const char *reason, int a, int b);
 void ps5_trace_assert(const char *function, const char *file, int line, const char *expr);
 #ifdef __cplusplus

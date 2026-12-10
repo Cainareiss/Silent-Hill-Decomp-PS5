@@ -154,6 +154,10 @@ static void checkpoint(const char *tag) {
     describe(line,sizeof(line),tag,&e);
     note(line);
 }
+void ps5_trace_checkpoint(const char *label, int a, int b) {
+    ps5_trace_mark(label,a,b);
+    checkpoint("ETAPA");
+}
 void ps5_trace_state(int next, const int *steps, int sys, int buf) {
     int changed = GET(state) != next || GET(system_id) != sys;
     PUT(state,next);

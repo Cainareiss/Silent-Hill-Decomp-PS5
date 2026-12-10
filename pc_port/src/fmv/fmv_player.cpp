@@ -14,9 +14,12 @@
 #include "fmv_player.h"
 #ifdef SH_PS5
 #include "ps5_trace.h"
+#include "ps5_boot_trace.h"
 #define FMV_TRACE(label, a, b) SH_VALUES(label, a, b)
+#define FMV_CHECKPOINT(label, a, b) ps5_trace_checkpoint(label, a, b)
 #else
 #define FMV_TRACE(label, a, b) ((void)0)
+#define FMV_CHECKPOINT(label, a, b) ((void)0)
 #endif
 #ifdef SH_PS5
 #include "../../../ps5_port/src/fmv_shim/ReadAVI.h"
@@ -62,11 +65,23 @@ extern "C" unsigned int PcPort_FileTableStartSector(int fileIdx);
 #undef printf
 #define printf(...) SH_DBG_PRINTF_TRAILING_NEWLINE(__VA_ARGS__)
 static inline void SH_DBG_PRINTF_TRAILING_NEWLINE(const char* fmt, ...) {
+#ifdef SH_PS5
+    char text[512];
+    va_list ap; va_start(ap, fmt);
+    int n = vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        size_t length = strlen(text);
+        if (length && text[length-1] == '\n') text[length-1] = '\0';
+        ps5_boot_stage("a", text);
+    }
+#else
     if (!g_ShDebugLog) return;
     va_list ap; va_start(ap, fmt);
     vfprintf(g_ShDebugLog, fmt, ap);
     va_end(ap);
     fflush(g_ShDebugLog);
+#endif
 }
 
 /* PsyCross internal - needed for direct buffer swap */
@@ -275,6 +290,17 @@ static const char* s_fmvFragSrc =
     "    fragColor = texture(s_texture, v_uv);\n"
     "}\n";
 
+static bool FmvShaderReady(GLuint shader, const char* name)
+{
+    GLint ok = GL_FALSE;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (ok) return true;
+    char info[384] = {};
+    glGetShaderInfoLog(shader, sizeof(info), NULL, info);
+    printf("[FMV] Shader %s failed: %s\n", name, info);
+    return false;
+}
+
 static void InitBlitResources(void)
 {
     if (s_fmvProgram)
@@ -283,22 +309,44 @@ static void InitBlitResources(void)
     GLuint vs = glCreateShader(GL_VERTEX_SHADER);
     { const char* src[2] = { PsyX_Shader_Preamble(0, PSYX_GLSL_MODERN), s_fmvVertSrc };
       glShaderSource(vs, 2, src, NULL); }
+    FMV_CHECKPOINT("FMV: compilar vertex shader", 0, 0);
     glCompileShader(vs);
+    if (!FmvShaderReady(vs, "vertex")) {
+        glDeleteShader(vs);
+        return;
+    }
 
     GLuint fs = glCreateShader(GL_FRAGMENT_SHADER);
     { const char* src[2] = { PsyX_Shader_Preamble(1, PSYX_GLSL_MODERN), s_fmvFragSrc };
       glShaderSource(fs, 2, src, NULL); }
+    FMV_CHECKPOINT("FMV: compilar fragment shader", 0, 0);
     glCompileShader(fs);
+    if (!FmvShaderReady(fs, "fragment")) {
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        return;
+    }
 
     s_fmvProgram = glCreateProgram();
     glAttachShader(s_fmvProgram, vs);
     glAttachShader(s_fmvProgram, fs);
     glBindAttribLocation(s_fmvProgram, 0, "a_pos");
     glBindAttribLocation(s_fmvProgram, 1, "a_uv");
+    FMV_CHECKPOINT("FMV: vincular shaders", 0, 0);
     glLinkProgram(s_fmvProgram);
+    GLint linked = GL_FALSE;
+    glGetProgramiv(s_fmvProgram, GL_LINK_STATUS, &linked);
 
     glDeleteShader(vs);
     glDeleteShader(fs);
+    if (!linked) {
+        char info[384] = {};
+        glGetProgramInfoLog(s_fmvProgram, sizeof(info), NULL, info);
+        printf("[FMV] Shader link failed: %s\n", info);
+        glDeleteProgram(s_fmvProgram);
+        s_fmvProgram = 0;
+        return;
+    }
 
     glGenVertexArrays(1, &s_fmvVAO);
     glGenBuffers(1, &s_fmvVBO);
@@ -350,6 +398,13 @@ static void RestoreGLState(const FmvGLState* s)
 /* Texture storage is (re)allocated only when the frame size/format changes —
  * a per-frame glTexImage2D realloc stalls some drivers hard at 4K. */
 static int s_fmvTexW = 0, s_fmvTexH = 0, s_fmvTexRgba = -1;
+static bool s_traceFirstFrame = false;
+
+static void FmvFirstFrameStage(const char* stage, int a, int b)
+{
+    if (s_traceFirstFrame)
+        FMV_CHECKPOINT(stage, a, b);
+}
 
 extern "C" GLuint GR_ScreenFBO(void);
 
@@ -400,6 +455,7 @@ static void DrawVideoFrameEx(const unsigned char* pixels, int image_w, int image
     };
 
     FmvGLState saved;
+    FmvFirstFrameStage("FMV: salvar estado grafico", image_w, image_h);
     SaveGLState(&saved);
 
     /* Draw into the SCENE target, not whatever happens to be bound. In
@@ -410,6 +466,7 @@ static void DrawVideoFrameEx(const unsigned char* pixels, int image_w, int image
      * every other mode, so this is the same target it always used. */
     glBindFramebuffer(GL_FRAMEBUFFER, GR_ScreenFBO());
 
+    FmvFirstFrameStage("FMV: limpar destino", windowWidth, windowHeight);
     glViewport(0, 0, windowWidth, windowHeight);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -430,12 +487,14 @@ static void DrawVideoFrameEx(const unsigned char* pixels, int image_w, int image
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
 
     if (image_w != s_fmvTexW || image_h != s_fmvTexH || rgba != s_fmvTexRgba) {
+        FmvFirstFrameStage("FMV: alocar textura", image_w, image_h);
         glTexImage2D(GL_TEXTURE_2D, 0, rgba ? GL_RGBA8 : GL_RGB8, image_w, image_h, 0,
                      rgba ? GL_RGBA : GL_RGB, GL_UNSIGNED_BYTE, NULL);
         s_fmvTexW = image_w;
         s_fmvTexH = image_h;
         s_fmvTexRgba = rgba;
     }
+    FmvFirstFrameStage("FMV: enviar pixels", image_w, image_h);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, image_w, image_h,
                     rgba ? GL_RGBA : GL_RGB, GL_UNSIGNED_BYTE, pixels);
 
@@ -453,6 +512,7 @@ static void DrawVideoFrameEx(const unsigned char* pixels, int image_w, int image
     glEnableVertexAttribArray(1);
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
 
+    FmvFirstFrameStage("FMV: desenhar video", image_w, image_h);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
     RestoreGLState(&saved);
@@ -470,9 +530,13 @@ static void DrawVideoFrameEx(const unsigned char* pixels, int image_w, int image
     {
         extern void GR_PostProcess(void);
 
+        FmvFirstFrameStage("FMV: pos-processamento", 0, 0);
         GR_PostProcess();
     }
+    FmvFirstFrameStage("FMV: trocar janela", 0, 0);
     GR_SwapWindow();
+    FmvFirstFrameStage("FMV: primeiro quadro apresentado", image_w, image_h);
+    s_traceFirstFrame = false;
 }
 
 static void DrawVideoFrame(int image_w, int image_h)
@@ -687,16 +751,21 @@ static int FindAviFile(const char* basename, char* out_path, int out_path_size)
 
 extern "C" void FMV_Init(void)
 {
-    if (s_decodeBuffer)
+    if (s_decodeBuffer && s_fmvTexture && s_fmvProgram && s_fmvVAO && s_fmvVBO)
         return;
 
     /* Seed with a 640x480 buffer; EnsureDecodeBuffer grows it to fit
      * whatever resolution actually plays. */
-    EnsureDecodeBuffer(640 * 480 * 3);
+    FMV_CHECKPOINT("FMV: reservar memoria de video", 640, 480);
+    if (EnsureDecodeBuffer(640 * 480 * 3) != 0) {
+        printf("[FMV] Failed to allocate decode buffer\n");
+        return;
+    }
     if (s_decodeBuffer)
         memset(s_decodeBuffer, 0, s_decodeBufferSize);
 
-    glGenTextures(1, &s_fmvTexture);
+    FMV_CHECKPOINT("FMV: criar textura de video", 0, 0);
+    if (!s_fmvTexture) glGenTextures(1, &s_fmvTexture);
     /* Fresh texture object has no storage — invalidate the size cache so the
      * next DrawVideoFrameEx allocates before its glTexSubImage2D. */
     s_fmvTexW = s_fmvTexH = 0;
@@ -1152,11 +1221,12 @@ static int PollSkipOrQuit(int* out_quit)
  * 0 on completion / user skip, -1 on open failure. */
 static int PlayFromBin(int table_idx, int max_frames)
 {
-    FMV_TRACE("FMV: abrir BIN (indice, limite)", table_idx, max_frames);
+    FMV_CHECKPOINT("FMV: abrir BIN (indice, limite)", table_idx, max_frames);
     const FmvFileEntry& e = s_fmvFiles[table_idx];
 
     FILE* bin = OpenDiscImage();
     if (!bin) return -1;
+    FMV_CHECKPOINT("FMV: BIN aberta", table_idx, 0);
 
     /* Base sector from the live (region-remapped) file table, not the
      * US-baked s_fmvFiles value — PAL places the same byte-identical movies
@@ -1174,11 +1244,21 @@ static int PlayFromBin(int table_idx, int max_frames)
      * demuxer calls this for every audio sector encountered while reading
      * the next video frame; the callback lazily opens an SDL audio device
      * on the first sector and queues decoded PCM thereafter. */
-    SDL_memset(&s_fmvAudio, 0, sizeof(s_fmvAudio));
+    /* Value assignment also resets the PS5 vector and releases its allocation.
+     * memset on FmvAudioState overwrote a live std::vector object. */
+    s_fmvAudio = FmvAudioState{};
     stream.audio_cb   = &FmvAudio_OnSector;
     stream.audio_user = &s_fmvAudio;
 
+    FMV_CHECKPOINT("FMV: inicializar renderizador de video", table_idx, 0);
     FMV_Init();
+    if (!s_decodeBuffer || !s_fmvTexture || !s_fmvProgram || !s_fmvVAO || !s_fmvVBO) {
+        printf("[FMV] Video resources unavailable; returning to game state\n");
+        fclose(bin);
+        return -1;
+    }
+    FMV_CHECKPOINT("FMV: renderizador de video pronto", table_idx, 0);
+    s_traceFirstFrame = true;
 
     /* Allocate persistent decode state: a 16k-halfword bitstream buffer
      * (matches STR_FRAME_BS_MAX_HALFWORDS), the MDEC context (lazy IDCT/
@@ -1201,13 +1281,24 @@ static int PlayFromBin(int table_idx, int max_frames)
     struct FmvFrameSlot { uint8_t* rgb; int w; int h; };
     FmvFrameSlot ring[FMV_PREROLL_FRAMES] = {};
     int ringHead = 0, ringCount = 0, eof = 0;
+    unsigned decoded = 0;
     s_fmvAudio.holdPaused = 1;
 
     auto demuxOne = [&]() -> int {
         if (eof || ringCount >= FMV_PREROLL_FRAMES) return 0;
         FMV_TRACE("FMV: ler STR (indice, fila)", table_idx, ringCount);
+        if (!decoded) FMV_CHECKPOINT("FMV: ler primeiro quadro STR", table_idx, 0);
         int r = str_read_frame(&stream, bs, &info, &bs_halfwords);
-        if (r <= 0) { eof = 1; return 0; } /* EOF or demux error */
+        if (r <= 0) {
+            if (r < 0 || !decoded) printf("[FMV] STR read ended, result=%d decoded=%u sector=%u\n", r, decoded, stream.cur_sector);
+            eof = 1; return 0;
+        }
+        if (!decoded) FMV_CHECKPOINT("FMV: primeiro quadro STR lido", info.width, info.height);
+        if (info.width <= 0 || info.height <= 0 || info.width > 1024 || info.height > 512 ||
+            (info.width & 15) || (info.height & 15)) {
+            printf("[FMV] Invalid PS1 frame dimensions %dx%d\n", info.width, info.height);
+            eof = 1; return 0;
+        }
 
         FmvFrameSlot& slot = ring[(ringHead + ringCount) % FMV_PREROLL_FRAMES];
         if (slot.w != info.width || slot.h != info.height) {
@@ -1216,23 +1307,27 @@ static int PlayFromBin(int table_idx, int max_frames)
             slot.w = info.width;
             slot.h = info.height;
         }
-        if (!ctx_initialized) {
+        if (!ctx_initialized || ctx.width != info.width || ctx.height != info.height) {
             mdec_init(&ctx, info.width, info.height);
             ctx_initialized = 1;
         }
         if (!slot.rgb) { eof = 1; return 0; }
 
         FMV_TRACE("FMV: decodificar (largura, altura)", info.width, info.height);
+        if (!decoded) FMV_CHECKPOINT("FMV: decodificar primeiro quadro", info.width, info.height);
         int mb = mdec_decode_frame(&ctx, (const uint8_t*)bs, bs_halfwords * 2u, slot.rgb);
+        if (!decoded) FMV_CHECKPOINT("FMV: primeiro quadro decodificado", mb, (int)bs_halfwords);
         if (mb < 0) {
             /* Decode failure — emit a blank frame so timing still ticks. */
             memset(slot.rgb, 0, (size_t)info.width * info.height * 3u);
         }
         ringCount++;
+        decoded++;
         return 1;
     };
 
     while (demuxOne()) {}
+    FMV_CHECKPOINT("FMV: pre-carregamento concluido", ringCount, (int)s_fmvAudio.sectorsDecoded);
 
     timerCtx_t fmvTimer;
     Util_InitHPCTimer(&fmvTimer);
@@ -1358,6 +1453,7 @@ static int PlayFromBin(int table_idx, int max_frames)
         SDL_FlushEvent(SDL_KEYUP);
     }
 
+    FMV_CHECKPOINT("FMV: reproducao encerrada", table_idx, done_frames);
     printf("[FMV] BIN playback complete (%d frames from %s)\n",
            done_frames, e.name);
     return 0;
@@ -2448,13 +2544,18 @@ cleanup:
 
 extern "C" int FMV_Play(int file_idx, int max_frames)
 {
-    FMV_TRACE("FMV: iniciar (arquivo, limite)", file_idx, max_frames);
+    FMV_CHECKPOINT("FMV: iniciar (arquivo, limite)", file_idx, max_frames);
     int table_idx = file_idx - FIRST_XA_FILE_IDX;
     if (table_idx < 0 || table_idx >= (int)FMV_FILE_COUNT) {
         printf("[FMV] File index %d out of range (table_idx=%d)\n", file_idx, table_idx);
         return -1;
     }
 
+#ifdef SH_PS5
+    /* The PS5 ReadAVI adapter never opens replacements. Avoid probing six
+     * relative paths and constructing a dummy AVI parser on every movie. */
+    return PlayFromBin(table_idx, max_frames);
+#else
     const char* basename = s_fmvFiles[table_idx].name;
     char filepath[512];
 
@@ -2668,4 +2769,5 @@ done:
 
     printf("[FMV] Playback complete (%d frames)\n", done_frames);
     return 0;
+#endif
 }

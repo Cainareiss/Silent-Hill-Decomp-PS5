@@ -31,13 +31,28 @@
 #if MDEC_TRACE
 #  include <stdio.h>
 #  include <stdarg.h>
+#ifdef SH_PS5
+#  include "ps5_boot_trace.h"
+#endif
 extern FILE* g_ShDebugLog;
 static inline void mdec_trace(const char* fmt, ...) {
+#ifdef SH_PS5
+    char text[512];
+    va_list ap; va_start(ap, fmt);
+    int n = vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        size_t len = strlen(text);
+        if (len && text[len-1] == '\n') text[len-1] = '\0';
+        ps5_boot_stage("a", text);
+    }
+#else
     if (!g_ShDebugLog) return;
     va_list ap; va_start(ap, fmt);
     vfprintf(g_ShDebugLog, fmt, ap);
     va_end(ap);
     fflush(g_ShDebugLog);
+#endif
 }
 #endif
 

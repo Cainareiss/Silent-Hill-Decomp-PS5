@@ -140,7 +140,40 @@ renderizador 3D. Se a pasta estiver vazia, o aplicativo usa a saída de vídeo
 do console para exibir as instruções. Para voltar ao menu, feche o aplicativo
 pelo botão PS. Copie o `.bin` e abra o jogo novamente.
 
-## Relatório de falha da r18
+## Inicialização de vídeo da r19
+
+O relatório da r18 chegou ao arquivo 2053, a abertura americana
+`C1_20670`, dentro de `FMV_Play`. Não houve sinal fatal registrado.
+A última amostra antecedeu a entrada em `PlayFromBin`, portanto ela
+delimita a investigação sem comprovar a instrução que falhou.
+
+A r19 chama diretamente o leitor de vídeo da BIN no PS5. A busca por AVI
+foi retirada desse caminho porque o adaptador PS5 sempre rejeita esse
+formato. As mensagens de FMV e MDEC agora entram em `boot.log` mesmo
+quando o log opcional do PC está desativado.
+
+O estado de áudio com `std::vector` usa reinicialização C++ e preserva
+o gerenciamento da memória. O leitor valida as dimensões do quadro
+antes de reservar ou decodificar pixels, e atualiza o contexto quando
+as dimensões mudam. Falhas informadas pelos shaders interrompem a
+preparação do vídeo e devolvem o controle ao estado do jogo.
+
+Os registros `[ETAPA]` são gravados imediatamente na abertura, nos
+shaders e na primeira leitura, decodificação e apresentação do vídeo.
+As amostras e o histórico continuam durante a reprodução.
+
+O teste abaixo usa o código real de FMV/MDEC, setores STR sintéticos
+e substitutos para GPU, controle e saída de áudio. Ele verifica disco
+ausente, índice inválido, falha de shader, repetição de 30 vídeos com
+áudio XA, mudança de dimensões, limite de quadros e dimensões inválidas.
+AddressSanitizer e UndefinedBehaviorSanitizer verificam o processo no host.
+Ele não valida o driver gráfico nem a reprodução no console.
+
+```bash
+python3 ps5_port/tests/run_fmv_smoke.py --sdl-include /caminho/SDL/include
+```
+
+## Relatório de falha
 
 Na r17, o teste de acesso criava um arquivo vazio e a abertura seguinte
 usava a função de cartão de memória do PS1. A r18 grava a identificação
@@ -163,7 +196,7 @@ Quando a raiz usada for `/download0/`, procure os mesmos nomes nessa pasta.
 A primeira linha identifica a revisão. Quando disponível, a segunda é uma
 amostra atualizada a cada 250 ms de atividade. Se a rotação falhar, a
 sessão nova é acrescentada ao final, sem sobrescrever a anterior. Nesse
-caso procure a última ocorrência de `Silent Hill r18: main entered`.
+caso procure a última ocorrência de `Silent Hill r19: main entered`.
 
 - `[CRASH]` identifica um sinal fatal recebido pelo processo. `si_addr` é o
   endereço informado pelo sistema e pode ser diferente da instrução executada.
