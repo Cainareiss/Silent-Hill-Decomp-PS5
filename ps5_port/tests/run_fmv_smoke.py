@@ -11,19 +11,23 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def video_sector(width, height, index):
-    raw = bytearray(2352)
-    raw[18] = 0x48
+def video_sectors(width, height, index):
     # Six zero-DC/EOB blocks per macroblock produce uniform gray video.
     bits = ("000000000010" * 6) * (width // 16) * (height // 16)
     bits += "0" * (-len(bits) % 16)
     data = struct.pack("<HHHH", 0, 0x3800, 1, 2)
     data += b"".join(struct.pack("<H", int(bits[n:n+16], 2)) for n in range(0, len(bits), 16))
-    assert len(data) <= 2016
-    struct.pack_into("<HHHHIIHH", raw, 24, 0x160, 0x8001, 0, 1, index,
-                     len(data) // 2, width, height)
-    raw[56:56+len(data)] = data
-    return raw
+    count = (len(data) + 2015) // 2016
+    sectors = bytearray()
+    for number in range(count):
+        raw = bytearray(2352)
+        raw[18] = 0x48
+        struct.pack_into("<HHHHIIHH", raw, 24, 0x160, 0x8001, number, count, index,
+                         len(data) // 2, width, height)
+        chunk = data[number*2016:(number+1)*2016]
+        raw[56:56+len(chunk)] = chunk
+        sectors += raw
+    return sectors
 
 
 def main():
@@ -42,9 +46,10 @@ def main():
             "".join(f"glad_{name}=mock(glad_{name});\n" for name in functions) + "}\n")
         audio = bytearray(2352)
         audio[18], audio[19] = 4, 1
+        sizes = [(320, 208), (16, 16), (1024, 512), (32, 16), (320, 208)]
         (work / "fixture.bin").write_bytes(
-            audio + b"".join(video_sector(32 if n % 2 else 16, 16, n+1) for n in range(5)))
-        (work / "invalid.bin").write_bytes(video_sector(31, 16, 1))
+            audio + b"".join(video_sectors(w, h, n+1) for n, (w, h) in enumerate(sizes)))
+        (work / "invalid.bin").write_bytes(video_sectors(31, 16, 1))
         flags = ["-g", "-O1", "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
                  "-ffunction-sections", "-fdata-sections", "-DSH_PS5"]
         flags += [f"-I{p}" for p in (ROOT / "pc_port/include",

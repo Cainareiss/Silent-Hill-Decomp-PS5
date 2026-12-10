@@ -165,6 +165,11 @@ static GLuint s_fmvTexture = 0;
  * (A fixed 1920x1080 buffer used to overflow the heap on 4K upscale mods.) */
 static unsigned char* s_decodeBuffer = NULL;
 static size_t s_decodeBufferSize = 0;
+#ifdef SH_PS5
+/* Keep the converted frame alive across the complete upload and presentation. */
+static unsigned char* s_fmvUploadBuffer = NULL;
+static size_t s_fmvUploadBufferSize = 0;
+#endif
 
 /* Growable scratch for repacking 24/32-bit PCM audio chunks to S16. */
 static unsigned char* s_audioConvBuf = NULL;
@@ -408,7 +413,114 @@ static void FmvFirstFrameStage(const char* stage, int a, int b)
 
 extern "C" GLuint GR_ScreenFBO(void);
 
-static void DrawVideoFrameEx(const unsigned char* pixels, int image_w, int image_h, int rgba)
+#ifdef SH_PS5
+static bool FmvUploadReady(const char* phase)
+{
+    bool ready = true;
+    for (int i = 0; i < 8; ++i) {
+        GLenum error = glGetError();
+        if (error == GL_NO_ERROR) break;
+        printf("[FMV] GL error 0x%04x during %s\n", (unsigned)error, phase);
+        ready = false;
+    }
+    return ready;
+}
+
+static bool UploadPs5VideoFrame(const unsigned char* pixels, int width, int height, int rgba)
+{
+    /* Same bounds as the native STR decoder. No AVI/FFmpeg path on PS5. */
+    if (!pixels || width <= 0 || height <= 0 || width > 1024 || height > 512) {
+        printf("[FMV] Invalid upload dimensions %dx%d\n", width, height);
+        return false;
+    }
+    const size_t bytes = (size_t)width * height * 4u;
+    if (bytes > s_fmvUploadBufferSize) {
+        unsigned char* buffer = (unsigned char*)realloc(s_fmvUploadBuffer, bytes);
+        if (!buffer) {
+            printf("[FMV] Cannot allocate RGBA upload buffer (%u bytes)\n", (unsigned)bytes);
+            return false;
+        }
+        s_fmvUploadBuffer = buffer;
+        s_fmvUploadBufferSize = bytes;
+    }
+    FmvFirstFrameStage("FMV: converter quadro para RGBA", width, height);
+    if (rgba) {
+        memcpy(s_fmvUploadBuffer, pixels, bytes);
+    } else {
+        for (size_t i = 0; i < (size_t)width * height; ++i) {
+            s_fmvUploadBuffer[i*4+0] = pixels[i*3+0];
+            s_fmvUploadBuffer[i*4+1] = pixels[i*3+1];
+            s_fmvUploadBuffer[i*4+2] = pixels[i*3+2];
+            s_fmvUploadBuffer[i*4+3] = 255;
+        }
+    }
+
+    /* A bound PBO interprets a host pointer as an offset. Reset all 2D unpack
+     * offsets as well, and restore them even if a driver reports an error. */
+    struct UnpackState {
+        GLint buffer, alignment, rowLength, skipRows, skipPixels;
+        UnpackState() {
+            glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &buffer);
+            glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+            glGetIntegerv(GL_UNPACK_ROW_LENGTH, &rowLength);
+            glGetIntegerv(GL_UNPACK_SKIP_ROWS, &skipRows);
+            glGetIntegerv(GL_UNPACK_SKIP_PIXELS, &skipPixels);
+        }
+        ~UnpackState() {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLength);
+            glPixelStorei(GL_UNPACK_SKIP_ROWS, skipRows);
+            glPixelStorei(GL_UNPACK_SKIP_PIXELS, skipPixels);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, (GLuint)buffer);
+        }
+    };
+    /* Report stale errors separately from this transfer. */
+    FmvUploadReady("before FMV upload");
+    UnpackState saved;
+    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    glPixelStorei(GL_UNPACK_SKIP_ROWS, 0);
+    glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0);
+    if (!FmvUploadReady("FMV unpack setup")) return false;
+
+    if (width != s_fmvTexW || height != s_fmvTexH || s_fmvTexRgba != 1) {
+        FmvFirstFrameStage("FMV: alocar textura RGBA", width, height);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        FmvFirstFrameStage("FMV: alocacao de textura retornou", width, height);
+        if (!FmvUploadReady("FMV texture allocation")) {
+            s_fmvTexW = s_fmvTexH = 0;
+            s_fmvTexRgba = -1;
+            return false;
+        }
+        s_fmvTexW = width;
+        s_fmvTexH = height;
+        s_fmvTexRgba = 1;
+    }
+
+    /* Match the bounded uploads already used for PSX lookup/VRAM textures.
+     * CPU RGBA conversion also avoids the driver's RGB24 expansion path.
+     * 320x208 uses 35 transfers, at most 7680 bytes each. */
+    const int rowsPerUpload = 8192 / (width * 4);
+    for (int row = 0; row < height; row += rowsPerUpload) {
+        const int rows = height - row < rowsPerUpload ? height - row : rowsPerUpload;
+        FMV_TRACE("FMV: faixa RGBA (linha, linhas)", row, rows);
+        FmvFirstFrameStage("FMV: enviar faixa RGBA (linha, linhas)", row, rows);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, row, width, rows,
+                       GL_RGBA, GL_UNSIGNED_BYTE, s_fmvUploadBuffer + (size_t)row * width * 4u);
+        FmvFirstFrameStage("FMV: faixa RGBA retornou (linha, linhas)", row, rows);
+        if (!FmvUploadReady("FMV pixel upload")) {
+            printf("[FMV] Upload failed at row %d (%d rows); movie stopped\n", row, rows);
+            return false;
+        }
+    }
+    FmvFirstFrameStage("FMV: envio RGBA concluido", width, height);
+    return true;
+}
+#endif
+
+static bool DrawVideoFrameEx(const unsigned char* pixels, int image_w, int image_h, int rgba)
 {
     int windowWidth, windowHeight;
 
@@ -478,6 +590,12 @@ static void DrawVideoFrameEx(const unsigned char* pixels, int image_w, int image
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, s_fmvTexture);
 
+#ifdef SH_PS5
+    if (!UploadPs5VideoFrame(pixels, image_w, image_h, rgba)) {
+        RestoreGLState(&saved);
+        return false;
+    }
+#else
     /* Our buffers are tightly packed; alignment 1 covers RGB24 rows where
      * w*3 % 4 != 0 (default alignment 4 would skew those frames). */
     GLint prevAlign = 4, prevRowLen = 0;
@@ -500,6 +618,7 @@ static void DrawVideoFrameEx(const unsigned char* pixels, int image_w, int image
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, prevAlign);
     glPixelStorei(GL_UNPACK_ROW_LENGTH, prevRowLen);
+#endif
 
     glUseProgram(s_fmvProgram);
     glUniform1i(glGetUniformLocation(s_fmvProgram, "s_texture"), 0);
@@ -537,11 +656,12 @@ static void DrawVideoFrameEx(const unsigned char* pixels, int image_w, int image
     GR_SwapWindow();
     FmvFirstFrameStage("FMV: primeiro quadro apresentado", image_w, image_h);
     s_traceFirstFrame = false;
+    return true;
 }
 
-static void DrawVideoFrame(int image_w, int image_h)
+static bool DrawVideoFrame(int image_w, int image_h)
 {
-    DrawVideoFrameEx(s_decodeBuffer, image_w, image_h, 0);
+    return DrawVideoFrameEx(s_decodeBuffer, image_w, image_h, 0);
 }
 
 /* ===== Video codec dispatch =====
@@ -782,6 +902,11 @@ extern "C" void FMV_Init(void)
 
 extern "C" void FMV_Shutdown(void)
 {
+#ifdef SH_PS5
+    free(s_fmvUploadBuffer);
+    s_fmvUploadBuffer = NULL;
+    s_fmvUploadBufferSize = 0;
+#endif
     if (s_decodeBuffer) {
         ::free(s_decodeBuffer);
         s_decodeBuffer = NULL;
@@ -1334,6 +1459,7 @@ static int PlayFromBin(int table_idx, int max_frames)
     double nextFrameDelay = 0.0;
     int done_frames = 0;
     int want_quit = 0;
+    bool presentation_failed = false;
 
     Util_GetHPCTime(&fmvTimer, 1);
 
@@ -1386,7 +1512,13 @@ static int PlayFromBin(int table_idx, int max_frames)
         if (EnsureDecodeBuffer(bytes) == 0) {
             memcpy(s_decodeBuffer, slot.rgb, bytes);
             FMV_TRACE("FMV: apresentar (indice, quadro)", table_idx, done_frames);
-            DrawVideoFrame(slot.w, slot.h);
+            if (!DrawVideoFrame(slot.w, slot.h)) {
+                presentation_failed = true;
+                break;
+            }
+        } else {
+            presentation_failed = true;
+            break;
         }
 
         if (done_frames == 0) {
@@ -1454,9 +1586,10 @@ static int PlayFromBin(int table_idx, int max_frames)
     }
 
     FMV_CHECKPOINT("FMV: reproducao encerrada", table_idx, done_frames);
-    printf("[FMV] BIN playback complete (%d frames from %s)\n",
+    printf("[FMV] BIN playback %s (%d frames from %s)\n",
+           presentation_failed ? "failed" : "complete",
            done_frames, e.name);
-    return 0;
+    return presentation_failed ? -1 : 0;
 }
 
 /* ============================================================================

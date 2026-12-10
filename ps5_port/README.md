@@ -140,6 +140,44 @@ renderizador 3D. Se a pasta estiver vazia, o aplicativo usa a saída de vídeo
 do console para exibir as instruções. Para voltar ao menu, feche o aplicativo
 pelo botão PS. Copie o `.bin` e abra o jogo novamente.
 
+## Envio dos quadros de vídeo na r20
+
+O log da r19 confirmou abertura da BIN, compilação dos shaders, decodificação
+de um quadro STR de 320×208 e quatro quadros no pré-carregamento. O último
+marco foi `FMV: enviar pixels`, antes do envio RGB24 inteiro à textura. Sem
+um sinal fatal registrado, isso delimita a região da falha e não comprova
+a instrução nem a causa interna no driver.
+
+No PS5, a r20 converte os pixels para RGBA8 na CPU, mantém o quadro convertido
+em memória e envia faixas de até 8192 bytes. O limite acompanha os envios
+já usados nas texturas PSX do port. Um quadro 320×208 usa 35 transferências,
+com até 7680 bytes cada. Não há alteração de resolução, perfil ou Title ID.
+
+Antes de enviar, o código desassocia qualquer pixel-unpack buffer e zera os
+deslocamentos de linhas e pixels. Esses estados são restaurados também em
+caso de erro. Falhas informadas por OpenGL interrompem a reprodução, liberam
+a fila de áudio e devolvem erro ao jogo, sem desenhar um quadro parcial.
+
+O primeiro quadro registra cada faixa antes e depois da chamada ao driver.
+O marco `FMV: envio RGBA concluido` confirma o retorno de todas as faixas;
+`FMV: primeiro quadro apresentado` confirma o retorno da apresentação.
+Encerramentos sem sinal continuam sujeitos às limitações descritas abaixo.
+
+O teste de FMV executa o leitor STR e o decodificador MDEC reais com setores
+sintéticos, sem arquivos do jogo. Ele cobre 30 reproduções com áudio XA e
+mudanças entre 320×208, 16×16, 1024×512 e 32×16. Verifica os bytes RGBA, alfa,
+linhas finais, passos RGB ímpares, limite de cada transferência, reutilização
+da textura, restauração do PBO e estados unpack. Injeta falhas de alocação
+e envio OpenGL, confere limpeza e recuperação na reprodução seguinte.
+AddressSanitizer e UndefinedBehaviorSanitizer verificam memória e operações
+no host. As chamadas de GPU são simuladas; o teste não reproduz o driver
+do PS5 e não confirma a correção do crash no console.
+
+O ZIP de atualização inclui somente `PPSA98547/eboot.bin`, `trace.sym`,
+`sce_sys/param.json` e `PS5_BUILD_INFO.txt`. Mescle a pasta com a instalação
+existente, mantendo imagens, tema, BIN, configurações e saves. O log deve
+começar com `Silent Hill r20: main entered`.
+
 ## Inicialização de vídeo da r19
 
 O relatório da r18 chegou ao arquivo 2053, a abertura americana
@@ -196,7 +234,7 @@ Quando a raiz usada for `/download0/`, procure os mesmos nomes nessa pasta.
 A primeira linha identifica a revisão. Quando disponível, a segunda é uma
 amostra atualizada a cada 250 ms de atividade. Se a rotação falhar, a
 sessão nova é acrescentada ao final, sem sobrescrever a anterior. Nesse
-caso procure a última ocorrência de `Silent Hill r19: main entered`.
+caso procure a última ocorrência de `Silent Hill r20: main entered`.
 
 - `[CRASH]` identifica um sinal fatal recebido pelo processo. `si_addr` é o
   endereço informado pelo sistema e pode ser diferente da instrução executada.
