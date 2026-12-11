@@ -23,9 +23,9 @@ int main(void) {
     assert(!strcmp(hint,"1920x1080@120"));
     for(int i=0;i<6;++i) {
         int before=active;assert(ps5_display_adjust(1));
-        assert(active==before && strstr(ps5_display_label(),"Restart"));
+        assert(active==before && strstr(ps5_display_label(),"Reabrir"));
         int pending=selected;ps5_display_init(&w,&h,&hz);
-        assert(active==pending && !strstr(ps5_display_label(),"Restart"));
+        assert(active==pending && !strstr(ps5_display_label(),"Reabrir"));
         assert(w==modes[pending].w&&h==modes[pending].h&&hz==modes[pending].hz);
     }
     assert(ps5_display_adjust(-1));ps5_display_init(&w,&h,&hz);assert(hz==60&&w==1920);

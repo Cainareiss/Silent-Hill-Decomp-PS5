@@ -2102,6 +2102,12 @@ static void Options_PcOptionsMenu_EntryStringsDraw(void)
     Gfx_StringSetPosition(strPos.vx, strPos.vy);
     Gfx_Strings2dLayerIdxSet(8);
     Gfx_StringDraw(HEADING, DEFAULT_MAP_MESSAGE_LENGTH);
+#ifdef SH_PS5
+    Pc_StringScaleSet(Q12(0.5f));
+    Gfx_StringSetPosition(12, 232);
+    Gfx_StringDraw(ps5_display_status(), DEFAULT_MAP_MESSAGE_LENGTH);
+    Pc_StringScaleSet(Q12(1.0f));
+#endif
 
 #ifdef SH_PC_PORT
     /* Reset hint, top-right by the heading (same layer). Highlighted while the

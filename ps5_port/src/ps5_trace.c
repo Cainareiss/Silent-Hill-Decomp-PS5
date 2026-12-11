@@ -4,6 +4,7 @@
  */
 #include "ps5_trace.h"
 #include "ps5_revision.h"
+#include "ps5_journal.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -44,6 +45,9 @@ static int log_fd = -1, snapshot_fd = -1;
 static char log_path[192];
 static const char title[] = SH_PS5_BUILD_LABEL ": main entered\n";
 static int kept_previous;
+static int journal_ready;
+static pthread_t owner;
+static int world_map=-1, world_room=-1, world_pos[3];
 static const off_t snapshot_at = sizeof(title)-1;
 static unsigned char alt_stack[96 * 1024] __attribute__((aligned(64)));
 static struct sigaction default_action;
@@ -183,6 +187,20 @@ void ps5_trace_problem(const char *reason, int a, int b) {
              GET(frame),state_name(GET(state)),reason,a,b);
     note(line);
 }
+void ps5_trace_world(int map, int room, int x, int y, int z) {
+    PUT(world_map,map); PUT(world_room,room);
+    PUT(world_pos[0],x); PUT(world_pos[1],y); PUT(world_pos[2],z);
+}
+void ps5_trace_gpu(const char *op, int returned, int a, int b, int critical) {
+    /* Driver callbacks can run on a worker; the journal has one writer. */
+    if (!journal_ready || GET(owner)!=pthread_self() || GET(in_fault)) return;
+    char line[384];
+    snprintf(line,sizeof(line),"ms=%llu frame=%u state=%s step=%d,%d,%d sys=%d map=%d room=%d xyz=%d,%d,%d op=%.96s result=%s a=%d b=%d",
+        (unsigned long long)elapsed(),GET(frame),state_name(GET(state)),
+        GET(step[0]),GET(step[1]),GET(step[2]),GET(system_id),GET(world_map),GET(world_room),
+        GET(world_pos[0]),GET(world_pos[1]),GET(world_pos[2]),op,returned?"RETURN":"BEGIN",a,b);
+    ps5_journal_record(line,critical);
+}
 
 /* Symbol ranges are constructed from this exact link, before conversion to SELF.
  * Only publish a fully checked, immutable map to the signal handler. */
@@ -230,7 +248,6 @@ bad:
  * stack is dereferenced, including when the fault was a bad stack pointer. */
 enum { CALL_LIMIT = 48 };
 static uintptr_t calls[CALL_LIMIT], abort_site;
-static pthread_t owner;
 static unsigned depth;
 void __cyg_profile_func_enter(void *fn, void *caller) {
     (void)caller;
@@ -457,6 +474,11 @@ static void *watchdog(void *unused) {
     for (;;) {
         sceKernelUsleep(250000);
         if (GET(stopped) || GET(in_fault)) break;
+        if (journal_ready) {
+            static int sync_warning;
+            if (ps5_journal_sync()<0 && !sync_warning++)
+                note("[CAIXA] msync assincrono indisponivel; mapeamento permanece compartilhado");
+        }
         Event e;
         if (!latest(&e)) continue;
         uint64_t now=now_ms();
@@ -525,7 +547,7 @@ void ps5_trace_start(void) {
             memset(row,' ',sizeof(row));
             row[sizeof(row)-1]='\n';
             if (emit(row,sizeof(row))==sizeof(row))
-                snapshot_fd=sceKernelOpen(log_path,O_WRONLY,0);
+                snapshot_fd=sceKernelOpen(log_path,O_RDWR,0);
         }
         static const char test[]="[IO] Escrita nativa do PS5 confirmada\n";
         if (emit(test,sizeof(test)-1)!=sizeof(test)-1) {
@@ -542,6 +564,36 @@ void ps5_trace_start(void) {
     }
     start_ms=now_ms();
     PUT(owner,pthread_self());
+    if (snapshot_fd>=0 && GET(log_fd)>=0) {
+        /* Reserve the entire mapped prefix before redirecting stdout or
+         * starting other writers. No truncate, and never touch old sessions. */
+        char blank[512];
+        memset(blank,' ',sizeof(blank)); blank[sizeof(blank)-1]='\n';
+        size_t at=sizeof(title)-1+SNAPSHOT_SIZE;
+        int complete=1;
+        while(at<SH_JOURNAL_END) {
+            size_t n=SH_JOURNAL_END-at;
+            if(n>sizeof(blank)) n=sizeof(blank);
+            blank[n-1]='\n';
+            if(emit(blank,n)!=n) { complete=0; break; }
+            at+=n;
+        }
+        if(complete) {
+            int mapped=ps5_journal_open(snapshot_fd);
+            journal_ready=1;
+            note(mapped?"[CAIXA] 256 registros compartilhados no inicio deste log; ordenar por seq; checksum detecta escrita incompleta":
+                        "[CAIXA] mmap indisponivel; modo alternativo grava limites de quadro/swap por pwrite");
+        } else note("[CAIXA] Reserva incompleta; historico e sinais continuam ativos");
+    }
+    /* The GL SDK used to send the useful GPU/EGL errors to a different file.
+     * Append (never truncate) to the native log; unbuffered for sudden kills. */
+    int stdout_ok=freopen(log_path,"a",stdout)!=NULL;
+    if(stdout_ok) setvbuf(stdout,NULL,_IONBF,0);
+    int stderr_ok=freopen(log_path,"a",stderr)!=NULL;
+    if(stderr_ok) setvbuf(stderr,NULL,_IONBF,0);
+    snprintf(line,sizeof(line),"[DRIVER] stdout=%s stderr=%s destino=boot.log; mensagens anteriores ao main em /download0/ps5-opengl.log",
+             stdout_ok?"integrado":"falhou",stderr_ok?"integrado":"falhou");
+    note(line);
     if (kept_previous) note("[AVISO] Sessao anterior mantida acima");
     if (snapshot_fd>=0) snapshot("inicializacao");
     else note("[AVISO] Sem amostra fixa. Historico de progresso habilitado.");
@@ -555,6 +607,7 @@ void ps5_trace_start(void) {
         install_handlers();
     }
     note("[DIAGNOSTICO] Sem CRASH ou SAIDA, a amostra indica apenas a ultima atividade observada.");
+    note("[DIAGNOSTICO] BEGIN sem RETURN delimita chamada interrompida; GPU e assincrona. Kill do sistema pode nao entregar sinal. Nao prova causa.");
     note(load_map() ? "[SIMBOLOS] Mapa conferido para esta compilacao" :
                       "[SIMBOLOS] trace.sym ausente, invalido ou de outra compilacao");
     snprintf(line,sizeof(line),"[ANCORA] ps5_trace_start=%p",(void*)(uintptr_t)ps5_trace_start);

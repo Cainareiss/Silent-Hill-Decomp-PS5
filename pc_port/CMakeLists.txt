@@ -193,6 +193,8 @@ if(SH_PS5)
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_exit.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_main.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_trace.c"
+        "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_journal.c"
+        "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_gpu_diag.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_audio_report.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_display.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_gl_transfer.c"

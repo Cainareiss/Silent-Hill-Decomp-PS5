@@ -1,0 +1,90 @@
+diff --git a/src/render/PsyX_render.cpp b/src/render/PsyX_render.cpp
+--- a/src/render/PsyX_render.cpp
++++ b/src/render/PsyX_render.cpp
+@@ -1,3 +1,6 @@
++#ifdef __PROSPERO__
++#include "ps5_gpu_diag.h"
++#endif
+ #ifdef __PROSPERO__
+ #include "ps5_trace.h"
+ #else
+@@ -8356,7 +8359,9 @@
+ 	g_vramTextureIdx++;
+ 	g_vramTextureIdx &= 1;
+ 
++#ifndef __PROSPERO__
+ 	glBindTexture(GL_TEXTURE_2D, g_vramTexture);
++#endif
+ 
+ 	/* Always a sub-image upload: storage was allocated at creation. The old
+ 	 * RENDERER_OGL branch RE-SPECIFIED the texture with glTexImage2D on every
+@@ -8367,20 +8372,10 @@
+ 	 * map4_s01 (Lisa) cutscene overlay drew that garbage as a rainbow band,
+ 	 * ANGLE-only, worsening with TIM streaming. */
+ #ifdef __PROSPERO__
+-	/* Keep each CPU transfer within the 8 KiB used by the PS5 color-table
+-	 * upload. VRAM rows have a fixed 2048-byte pitch, including on PS5. */
+-	constexpr int rowsPerUpload = 8192 / (VRAM_WIDTH * sizeof(vram[0]));
+-	static_assert(rowsPerUpload > 0 && VRAM_HEIGHT % rowsPerUpload == 0,
+-	              "Full VRAM uploads must cover a whole number of row blocks");
+ 	static bool firstUpload = true;
+-	if (firstUpload)
+-		PSYX_BOOT_STAGE("Uploading first PSX VRAM texture");
+-	glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+-	for (int y = 0; y < VRAM_HEIGHT; y += rowsPerUpload)
+-		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, VRAM_WIDTH, rowsPerUpload,
+-		                VRAM_FORMAT, GL_UNSIGNED_BYTE, vram + y * VRAM_WIDTH);
+-	if (firstUpload)
+-	{
++	if (firstUpload) PSYX_BOOT_STAGE("Uploading first PSX VRAM texture");
++	ps5_gl_upload_packed_rg(g_vramTexture, 0, 0, VRAM_WIDTH, VRAM_HEIGHT, vram);
++	if (firstUpload) {
+ 		PSYX_BOOT_STAGE("First PSX VRAM upload returned");
+ 		firstUpload = false;
+ 	}
+@@ -8436,11 +8431,17 @@
+ 
+ 	for (int i = 0; i < 2; i++)
+ 	{
++#ifdef __PROSPERO__
++		ps5_gl_upload_packed_rg(g_vramTexturesDouble[i], x, y, w, h, block);
++#else
+ 		glBindTexture(GL_TEXTURE_2D, g_vramTexturesDouble[i]);
+ 		glTexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, VRAM_FORMAT, GL_UNSIGNED_BYTE, block);
++#endif
+ 		GR_NoteVramTextureWrite();
+ 	}
++#ifndef __PROSPERO__
+ 	glBindTexture(GL_TEXTURE_2D, g_lastBoundTexture);
++#endif
+ 
+ 	free(block);
+ #endif
+@@ -8729,7 +8730,13 @@
+ 			const Uint64 swapT0 = SDL_GetPerformanceCounter();
+ 			PSYX_BOOT_ONCE("GR_SwapWindow: after performance counter");
+ 			PSYX_BOOT_ONCE("GR_SwapWindow: before SDL swap");
++#ifdef __PROSPERO__
++			ps5_gpu_present_begin(g_windowWidth, g_windowHeight, g_presentWidth, g_presentHeight);
++#endif
+ 			SDL_GL_SwapWindow(g_window);
++#ifdef __PROSPERO__
++			ps5_gpu_present_end();
++#endif
+ 			PSYX_BOOT_ONCE("GR_SwapWindow: after SDL swap");
+ 			g_PsyX_CpuSwapMs += (double)(SDL_GetPerformanceCounter() - swapT0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
+ 		}
+diff --git a/src/gpu/PsyX_GPU.cpp b/src/gpu/PsyX_GPU.cpp
+--- a/src/gpu/PsyX_GPU.cpp
++++ b/src/gpu/PsyX_GPU.cpp
+@@ -3981,7 +3981,9 @@
+ 		 * legitimately submits far more than the old 16k prims. */
+ 		for (int safety = 0; safety < (1 << 20); safety++)
+ 		{
+-			SH_VALUES("GPU: ler pacote OT (endereco baixo, alto)", basePacket, basePacket >> 32);
++			/* Do not evict the whole RAM history on 2048 empty bucket nodes. */
++			if ((safety & 255) == 0)
++				SH_VALUES("GPU: ler pacote OT (endereco baixo, alto)", basePacket, basePacket >> 32);
+ 			const int tagLength = getlen(basePacket);
+ 			if (tagLength > 0 && tagLength <= 32)
+ 			{

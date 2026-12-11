@@ -13,6 +13,7 @@ extern "C" {
 void ps5_boot_stage(const char*,const char*) {}
 void ps5_trace_checkpoint(const char*,int,int) {}
 void ps5_trace_mark(const char*,int,int) {}
+void ps5_trace_gpu(const char*,int,int,int,int) {}
 }
 static GLint* state(GLenum name) {
     switch(name) {

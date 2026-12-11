@@ -8,12 +8,15 @@ jogo ou material proprietário é incluído.
 
 A partir da r22, uma instalação permite selecionar **1080p, 1440p ou 2160p,
 a 60 ou 120 Hz**, na linha `Resolution` das opções gráficas. Use esquerda/direita
-até `2160p_60Hz_(Restart)` para 4K/60, feche o aplicativo pelo menu do PS5 e
+até `2160p_60Hz_(Reabrir)` para 4K/60, feche o aplicativo pelo menu do PS5 e
 abra-o novamente. A seleção é gravada em `display.cfg` no diretório de dados;
 `Save_failed` indica falha de escrita. A seleção não altera o contexto em uso.
-O log registra o perfil padrão da compilação e depois o perfil solicitado ao SDL.
+O rodapé das opções distingue modo ativo e seleção pendente. A r23 registra
+em `[VIDEO-REAL]` as dimensões internas, apresentação, drawable SDL e superfície
+EGL, além do modo aceito pelo SDK após apresentar o primeiro quadro. Isso não
+mede o sinal HDMI: uma tela 1080p pode receber a imagem 4K reduzida pelo console.
 
-O ZIP r22 mantém **PPSA98547**, preservando a instalação e os saves. Os perfis
+O ZIP de atualização mantém **PPSA98547**, preservando a instalação e os saves. Os perfis
 abaixo ainda definem o modo padrão e o ID ao compilar instalações separadas;
 eles não são mais necessários para trocar o modo de uma instalação r22.
 Quando `/data/SilentHill/` permite gravação, os perfis compartilham os dados.
@@ -154,6 +157,65 @@ O port verifica se o disco está disponível antes de abrir o
 renderizador 3D. Se a pasta estiver vazia, o aplicativo usa a saída de vídeo
 do console para exibir as instruções. Para voltar ao menu, feche o aplicativo
 pelo botão PS. Copie o `.bin` e abra o jogo novamente.
+
+## Diagnóstico e texturas r23
+
+O teste r22 (`c0ff036cef52e69e75c1dffe750bfc71`) chegou a `InGame` e andou
+mais antes de encerrar. Não há `[CRASH]` ou `[SAIDA]`. A última amostra, aos
+121057 ms, quadro 5687, fica antes de `SDL_GL_SwapWindow`. Ela não prova que
+essa chamada causou o encerramento. Na mesma sessão o usuário salvou 2160p/60,
+mas a sessão iniciou em 1080p/120 e não há nova abertura no arquivo recebido.
+
+Alterações concretas:
+
+- A proteção de envios de textura de 8 KiB também cobre `glTexImage3D` e
+  `glTexSubImage3D`, incluindo arrays. `pool_layer_store` enviava cada camada
+  RG8 256×256 (128 KiB) numa chamada que escapava do wrapper 2D. Preserva
+  alinhamento, pitch, altura de imagem, skips, offsets e a semântica de PBO.
+- Uploads de VRAM passam a isolar e restaurar unidade de textura, binding,
+  PBO e pixel-store. Assim não sobrescrevem o binding deixado por outro passe
+  nem leem uma imagem compacta usando o pitch de outro subsistema.
+- `boot.log` agora recebe stdout/stderr do driver gráfico depois do `main`,
+  mensagens SDL, KHR_debug quando disponível e erros GL consultados por quadro.
+  Erros `eglSwapBuffers` transmitidos pelo SDL são registrados após o swap.
+- Uma região de 128 KiB no próprio log guarda 256 registros com checksum,
+  sequência, tempo, quadro, estado, mapa, sala, posição de Harry e BEGIN/RETURN
+  das operações monitoradas. Usa mapeamento compartilhado; se indisponível,
+  recorre a escrita nativa dos limites de quadro/swap, com aviso explícito.
+  A amostra de 250 ms e o tratamento de sinais continuam como camadas adicionais.
+- O registro por nó vazio da OT foi reduzido; não descarta todo o histórico
+  por percorrer milhares de buckets vazios. Estado gráfico e vídeo real têm
+  periodicidade limitada, erros repetidos têm limites. Não há `glFinish` por draw.
+
+`BEGIN` sem `RETURN` delimita a última chamada iniciada, não a causa: a GPU
+trabalha de forma assíncrona. Encerramento pelo sistema pode não entregar sinal
+capturável. Mapeamento compartilhado melhora a sobrevivência dos registros à
+morte do processo, não garante persistência contra queda de energia. Somente
+o teste no PS5 pode confirmar a correção dos gráficos e a estabilidade ao andar.
+
+Para interpretar e ordenar o anel, descartando registros interrompidos:
+
+```bash
+python3 ps5_port/analyze_log.py /caminho/boot.log
+python3 ps5_port/tests/run_r23_checks.py \
+  --egl-include /caminho/headers/EGL-e-GL --sdl-include /caminho/SDL/include
+```
+
+Testes locais usam o código real do gravador com SIGABRT, SIGKILL, falha de mmap,
+falha de rotação e escrita parcial. Conferem stdout/stderr no mesmo arquivo,
+256 registros sobreviventes, checksum e classificação sem inventar uma causa.
+Mesa OpenGL real + ASan/UBSan confere os bytes RG8 de arrays com múltiplas camadas,
+pitch/alinhamento/skips, offsets e linhas maiores que 8 KiB. Confere também
+VRAM com estado anterior deliberadamente diferente. São testes de contrato em
+computador, não certificação do driver do PS5 nem da ABI de sinais do console.
+
+O ZIP r23 contém os quatro arquivos de atualização do mesmo `PPSA98547`.
+Mescle as pastas com o jogo fechado, substituindo os arquivos. Mantenha BIN,
+configuração, saves, ícone, fundo e tema existentes. Confirme a primeira linha
+`Silent Hill r23: main entered`. Para 4K, selecione `2160p_60Hz`, feche o jogo
+pelo menu PS e abra de novo; mantenha Render Scale em 100%. Envie o `boot.log`
+inteiro depois do teste — as últimas linhas sozinhas não incluem a caixa de
+registros no começo do arquivo.
 
 ## Correções e teste r22
 

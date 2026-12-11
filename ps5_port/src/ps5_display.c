@@ -23,6 +23,7 @@ static const struct { int w, h, hz; } modes[] = {
     {2560,1440,120}, {3840,2160,60}, {3840,2160,120}
 };
 static int active, selected, save_failed;
+static int effective_w,effective_h,effective_hz;
 
 void ps5_display_init(int *width, int *height, int *hz)
 {
@@ -45,6 +46,8 @@ void ps5_display_init(int *width, int *height, int *hz)
         }
     }
     selected=active;
+    save_failed=0;
+    effective_w=effective_h=effective_hz=0;
     *width=modes[active].w; *height=modes[active].h; *hz=modes[active].hz;
     snprintf(buf,sizeof(buf),"%dx%d@%d",*width,*height,*hz);
     SDL_SetHintWithPriority("SH_PS5_DISPLAY_MODE",buf,SDL_HINT_OVERRIDE);
@@ -84,6 +87,21 @@ const char *ps5_display_label(void)
     static char label[64];
     if(save_failed) return "Save_failed";
     snprintf(label,sizeof(label),"%dp_%dHz%s",modes[selected].h,modes[selected].hz,
-             selected!=active?"_(Restart)":"");
+             selected!=active?"_(Reabrir)":"");
     return label;
+}
+
+void ps5_display_effective(int width,int height,int hz)
+{
+    effective_w=width;effective_h=height;effective_hz=hz;
+}
+
+const char *ps5_display_status(void)
+{
+    static char line[128];
+    if(effective_w>0 && effective_h>0 && effective_hz>0)
+        snprintf(line,sizeof(line),"Ativo:_%dp_%dHz%s",effective_h,effective_hz,
+                 selected!=active?"___Feche_e_reabra_para_aplicar":"");
+    else snprintf(line,sizeof(line),"Solicitado:_%dp_%dHz___Aguardando_confirmacao",modes[active].h,modes[active].hz);
+    return line;
 }

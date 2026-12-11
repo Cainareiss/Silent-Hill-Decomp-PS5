@@ -15,6 +15,9 @@ void ps5_trace_mark(const char *label, int a, int b);
 /* Persist a transition immediately, even if the process dies before sampling. */
 void ps5_trace_checkpoint(const char *label, int a, int b);
 void ps5_trace_problem(const char *reason, int a, int b);
+/* Durable rendering boundaries; no GL queries, locks or heap allocations. */
+void ps5_trace_gpu(const char *operation, int returned, int a, int b, int critical);
+void ps5_trace_world(int map, int room, int x, int y, int z);
 void ps5_trace_assert(const char *function, const char *file, int line, const char *expr);
 #ifdef __cplusplus
 }

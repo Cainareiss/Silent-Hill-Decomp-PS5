@@ -2248,7 +2248,13 @@ void MainLoop(void) // 0x80032EE0
     while (true)
     {
 #ifdef __PROSPERO__
+        ps5_trace_world(g_SavegamePtr ? g_SavegamePtr->mapIdx : -1,
+                        g_SavegamePtr ? g_SavegamePtr->mapRoomIdx : -1,
+                        g_SysWork.playerWork.player.position.vx,
+                        g_SysWork.playerWork.player.position.vy,
+                        g_SysWork.playerWork.player.position.vz);
         ps5_trace_frame(g_GameWork.gameState, g_GameWork.gameStateSteps, g_SysWork.sysState, g_ActiveBufferIdx);
+        ps5_trace_gpu("MainLoop frame", 0, g_GameWork.gameState, g_SysWork.sysState, 1);
 #endif
         g_TickCount++;
 

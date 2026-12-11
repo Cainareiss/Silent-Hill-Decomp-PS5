@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include "ps5_startup_screen.h"
 #include "ps5_trace.h"
+#include "ps5_gpu_diag.h"
 #include <unistd.h>
 #include "dbg_overlay.h"
 void ps5_boot_stage(const char* mode, const char* stage);
@@ -1367,6 +1368,7 @@ int main(int argc, char* argv[])
     {
         extern void ps5_gl_install_transfers(void);
         ps5_gl_install_transfers();
+        ps5_gpu_diag_install();
     }
     ps5_boot_stage("a", "Stopping SDL text input");
 #endif
