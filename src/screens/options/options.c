@@ -1,4 +1,7 @@
 #include "game.h"
+#ifdef SH_PS5
+#include "ps5_trace.h"
+#endif
 
 #include <memory.h>
 #include <psyq/libetc.h>
@@ -2239,6 +2242,15 @@ void GameState_Options_Update(void) // 0x801E2D44
 {
     s32 unlockedOptFlags;
     s32 i;
+#ifdef SH_PS5
+    static unsigned loggedInputs;
+    const unsigned input = g_Controller0 ?
+        (g_Controller0->clickedBtnFlags | g_Controller0->pulsedBtnFlags) : 0;
+    const int traceInput = input && loggedInputs++ < 128;
+    if (traceInput)
+        ps5_trace_checkpoint("opcoes: entrada (passo, botoes)", g_GameWork.gameStateSteps[0], input);
+#endif
+
 
     if (g_GameWork.gameStatePrev == GameState_InGame)
     {
@@ -2511,7 +2523,15 @@ void GameState_Options_Update(void) // 0x801E2D44
      * value differs from the last one saved. */
     {
         extern void Pc_GameOptions_Persist(void);
+#ifdef SH_PS5
+        if (traceInput)
+            ps5_trace_checkpoint("opcoes: controle retornou (passo, linha)", g_GameWork.gameStateSteps[0], g_MainOptionsMenu_SelectedEntry);
+#endif
         Pc_GameOptions_Persist();
+#ifdef SH_PS5
+        if (traceInput)
+            ps5_trace_checkpoint("opcoes: persistencia retornou (passo, linha)", g_GameWork.gameStateSteps[0], g_MainOptionsMenu_SelectedEntry);
+#endif
     }
 #endif
 }

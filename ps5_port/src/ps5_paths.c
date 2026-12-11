@@ -79,51 +79,64 @@ static const char* fix_ro(const char* path, char* buf, size_t size)
     return fix(path, buf, size);
 }
 
-/* Stage copies under a unique sibling name. A failed read, full filesystem,
- * or interrupted launch never leaves a partial file at the final path. */
+/* PsyCross owns the POSIX open/read/write/close/rename symbols for PS1
+ * memory cards. Asset staging must use kernel file handles throughout. */
+extern int sceKernelOpen(const char*, int, unsigned short);
+extern ssize_t sceKernelRead(int, void*, size_t);
+extern ssize_t sceKernelWrite(int, const void*, size_t);
+extern int sceKernelClose(int);
+extern int sceKernelFsync(int);
+extern int sceKernelRename(const char*, const char*);
+
+/* Stage copies under a unique sibling name. Publish only complete, synced
+ * copies; never truncate a user's existing asset or memory card. */
 static int copy_missing(const char* src, const char* dst)
 {
     static pthread_mutex_t publish_lock = PTHREAD_MUTEX_INITIALIZER;
+    static unsigned serial;
     char tmp[1040], block[16384];
     struct stat st;
-    ssize_t got;
-    int out, ok = 0;
-    int n = snprintf(tmp, sizeof(tmp), "%s.sh-XXXXXX", dst);
-    if (n < 0 || (size_t)n >= sizeof(tmp))
-        return 0;
-    int in = __real_open(src, O_RDONLY);
-    if (in < 0)
-        return 0;
-    out = mkstemp(tmp);
+    ssize_t got = -1;
+    int out = -1, ok = 0;
+    if (__real_lstat(dst, &st) == 0) return 1;
+    if (errno != ENOENT) return 0;
+    int in = sceKernelOpen(src, O_RDONLY, 0);
+    if (in < 0) return 0;
+    for (int attempt = 0; attempt < 8 && out < 0; ++attempt)
+    {
+        unsigned id = __atomic_add_fetch(&serial, 1, __ATOMIC_RELAXED);
+        int n = snprintf(tmp, sizeof(tmp), "%s.sh-%ld-%u", dst, (long)getpid(), id);
+        if (n < 0 || (size_t)n >= sizeof(tmp)) break;
+        out = sceKernelOpen(tmp, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    }
     if (out >= 0)
     {
-        while ((got = read(in, block, sizeof(block))) > 0)
+        while ((got = sceKernelRead(in, block, sizeof(block))) > 0)
         {
+            if ((size_t)got > sizeof(block)) break;
             ssize_t pos = 0;
             while (pos < got)
             {
-                ssize_t written = write(out, block + pos, (size_t)(got - pos));
-                if (written <= 0)
-                    break;
+                ssize_t written = sceKernelWrite(out, block + pos, (size_t)(got - pos));
+                if (written <= 0 || written > got - pos) break;
                 pos += written;
             }
-            if (pos != got)
-                break;
+            if (pos != got) break;
         }
-        ok = close(out) == 0 && got == 0;
+        ok = got == 0 && sceKernelFsync(out) == 0;
+        if (sceKernelClose(out) != 0) ok = 0;
         if (ok && link(tmp, dst) != 0)
         {
-            /* Some title mounts deny hard links. The sibling rename is still
-             * atomic there. Preserve a destination that appeared meanwhile. */
+            /* Some title mounts deny hard links. Serialize the fallback and
+             * preserve a destination that appeared while the copy ran. */
             pthread_mutex_lock(&publish_lock);
             ok = __real_lstat(dst, &st) == 0;
-            if (!ok && errno == ENOENT)
-                ok = __real_rename(tmp, dst) == 0;
+            if (!ok && errno == ENOENT) ok = sceKernelRename(tmp, dst) == 0;
             pthread_mutex_unlock(&publish_lock);
         }
         __real_unlink(tmp);
     }
-    close(in);
+    sceKernelClose(in);
     return ok;
 }
 

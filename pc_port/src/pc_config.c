@@ -1,3 +1,6 @@
+#ifdef SH_PS5
+#include "ps5_trace.h"
+#endif
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "pc_config.h"
 #include "lang_pack.h"
@@ -2158,6 +2161,9 @@ void PcConfig_SaveKeyValues(const char* const* keys, const char* const* values, 
         count = (int)sizeof(found);
     memset(found, 0, (size_t)count);
 
+#ifdef SH_PS5
+    ps5_trace_checkpoint("config: ler valores atuais", count, 0);
+#endif
     lines = PcConfig_ReadLines(&n);
     if (!lines)
         return;
@@ -2197,6 +2203,9 @@ void PcConfig_SaveKeyValues(const char* const* keys, const char* const* values, 
         }
     }
 
+#ifdef SH_PS5
+    ps5_trace_checkpoint("config: abrir para escrita", count, n);
+#endif
     f = fopen(s_configPath, "w");
     if (f)
     {
@@ -2209,6 +2218,9 @@ void PcConfig_SaveKeyValues(const char* const* keys, const char* const* values, 
         }
         fclose(f);
     }
+#ifdef SH_PS5
+    ps5_trace_checkpoint("config: escrita retornou", f != NULL, n);
+#endif
     PcConfig_FreeLines(lines, n);
 }
 

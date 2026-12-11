@@ -22,6 +22,9 @@ def main():
         raise SystemExit(
             f"SDL2 profile mismatch: expected {expected}, receipt contains {actual}"
         )
+    config = prefix / "include/SDL2/SDL_config.h"
+    if not config.is_file() or "#define SDL_AUDIO_DRIVER_PS5 1" not in config.read_text():
+        raise SystemExit("SDL2 lacks native PS5 audio; apply SDL2-native-audio.patch and rebuild SDL2")
     print(f"verified SDL2 display profile {expected['width']}x{expected['height']}@{expected['fps']}")
 
 

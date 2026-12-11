@@ -1365,6 +1365,10 @@ int main(int argc, char* argv[])
         ps5_show_startup_screen(PS5_STARTUP_RENDERER_FAILURE);
     }
     ps5_boot_stage("a", "Renderer initialized");
+    {
+        extern void ps5_gl_install_transfers(void);
+        ps5_gl_install_transfers();
+    }
     ps5_boot_stage("a", "Stopping SDL text input");
 #endif
 
@@ -1575,6 +1579,18 @@ int main(int argc, char* argv[])
     }
 
     /* Select the backend before applying backend-specific controls. */
+#ifdef SH_PS5
+    /* The native SDL driver resamples the PSX mix to its 48 kHz device.
+     * PC-exclusive output modes and OpenAL spatial output are not PS5 sinks. */
+    g_PcAudioConfig.renderer = PC_SPU_RENDERER_AUTHENTIC;
+    g_PcAudioConfig.backend = 2;
+    g_PcAudioConfig.mode = 1;
+    g_PcAudioConfig.rate = 44100;
+    g_PcAudioConfig.bitPerfect = 0;
+    g_PcAudioConfig.spatial = 0;
+    g_PcAudioConfig.spatialUserSet = 1;
+    SDL_SetHint(SDL_HINT_AUDIODRIVER, "ps5");
+#endif
     {
         extern void PsyX_SPUAL_ConfigureOutput(int backend, int mode, int rate, int bitPerfect);
         extern int PsyX_SPUAL_ConfigureRenderer(int renderer, int highPrecisionClip,
@@ -1710,6 +1726,12 @@ int main(int argc, char* argv[])
     SH_LOG("Initializing PSY-Q subsystems...");
     ResetCallback();
     SpuInit();
+#ifdef SH_PS5
+    {
+        extern void ps5_audio_report(const char* phase);
+        ps5_audio_report("SpuInit");
+    }
+#endif
 
     /* Initialize CD filesystem - try loading from image or directory */
 #ifdef __PROSPERO__

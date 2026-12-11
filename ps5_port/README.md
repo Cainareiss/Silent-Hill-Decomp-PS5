@@ -108,7 +108,7 @@ Todos os seis perfis:
 
 Os pacotes ficam em `dist/<perfil>/SilentHill-PS5-<perfil>-<TITLE_ID>.zip`.
 O heap do título é de 1 GiB. O jogo inicializa o vídeo na thread principal
-do aplicativo e usa OpenAL para áudio.
+do aplicativo e usa o driver SDL nativo do PS5 para saída de áudio.
 
 O ZIP contém a pasta pronta para copiar. Para quem usa imagens exFAT, o
 empacotador também gera esse formato a partir da pasta:
@@ -139,6 +139,71 @@ O port verifica se o disco está disponível antes de abrir o
 renderizador 3D. Se a pasta estiver vazia, o aplicativo usa a saída de vídeo
 do console para exibir as instruções. Para voltar ao menu, feche o aplicativo
 pelo botão PS. Copie o `.bin` e abra o jogo novamente.
+
+## Áudio e menus na r21
+
+A r20 passou pelo vídeo de abertura, mas o usuário relatou silêncio em todo o
+jogo, letras/gráficos incorretos e encerramento ao interagir com as opções.
+O último marco foi `OptionScreen`; não houve captura de sinal fatal, portanto
+não há uma instrução de crash confirmada para esse menu.
+
+Foi confirmado que a integração SDL2 estava compilada com `SDL_AUDIO=OFF`.
+A r21 requer `SDL_AUDIO_DRIVER_PS5`, inclui o import nativo `libSceAudioOut.prx`
+e seleciona SPU authentic + SDL estéreo. O mix PSX continua em 44,1 kHz;
+o SDL converte para os 48 kHz exigidos pelo driver nativo. Os modos de áudio
+exclusivos de PC não são aplicados no console. O arquivo de configuração do
+usuário permanece preservado. `[AUDIO]` registra driver, estado, erro e
+contadores após `SpuInit` e após a FMV, fora da callback de áudio.
+
+Após aplicar `SDL2-runtime-display.patch`, aplique também
+`ps5_port/SDL2-native-audio.patch` na raiz do checkout do PS5 OpenGL e recompile
+o SDL em uma pasta de saída nova. O verificador rejeita o SDL antigo sem áudio.
+
+Os envios 2D grandes por memória de CPU agora são divididos em trechos de até
+8192 bytes também para fontes, menus e substituições de texturas. A alocação
+é separada do envio; largura de linha, alinhamento, offsets e nível mip são
+preservados. Envios por PBO, texturas de outros tipos e envios pequenos mantêm
+sua chamada original. Esta medida estende o caminho que viabilizou a FMV;
+não é prova de que toda corrupção gráfica tem a mesma causa.
+
+A cópia inicial de recursos usava símbolos POSIX que o PsyCross implementa
+para memory cards do PS1. Ela agora usa descritores e leitura/escrita nativos
+do PS5, publica apenas cópias completas e preserva arquivos já existentes.
+Isso corrige o mecanismo de instalação dos recursos, sem substituir saves,
+configurações ou fontes personalizadas.
+
+As opções registram entrada do controle, retorno da ação e persistência.
+Fontes, texturas, opções e configuração também entram no rastreamento de
+chamadas. A causa exata do encerramento no menu ainda precisa ser confirmada
+no console: esta revisão contém correções e um diagnóstico mais preciso,
+não uma garantia de que esse crash foi eliminado.
+
+Validação realizada sem ROM e sem PS5:
+
+- `run_menu_checks.py`: 12 transferências conferidas byte a byte, incluindo
+  fontes largas, RGB com padding, formatos compactados por pixel, offsets e
+  restauração do estado; cópia de recursos com escritas parciais, falhas de
+  leitura/escrita/sync, fallback de rename e preservação de arquivos existentes.
+- Contrato de áudio: core SDL e driver PS5 reais, apenas `sceAudioOut` simulado;
+  mix 44,1 kHz convertido para 48 kHz estéreo, oito buffers com sinal,
+  encerramento do dispositivo e falha de abertura verificados.
+- Teste de FMV: 30 reproduções sintéticas com STR/MDEC, XA e falhas injetadas.
+- Testes de host com AddressSanitizer/UndefinedBehaviorSanitizer; compilação
+  nativa e verificações de SELF, segmentos ELF e correspondência de símbolos.
+
+```bash
+python3 ps5_port/tests/run_menu_checks.py
+python3 ps5_port/tests/run_fmv_smoke.py --sdl-include /caminho/SDL/include
+cmake -S ps5_port/tests/audio -B /tmp/sh-audio-check -DSDL_SOURCE=/caminho/SDL
+cmake --build /tmp/sh-audio-check --parallel 6
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/sh-audio-check/audio-contract
+```
+
+O ZIP de atualização r21 contém somente `PPSA98547/eboot.bin`, `trace.sym`,
+`sce_sys/param.json` e `PS5_BUILD_INFO.txt`. Mescle com a instalação existente.
+O ID permanece `PPSA98547`, a versão é `01.000.021` e o novo log começa com
+`Silent Hill r21: main entered`. Áudio HDMI, gráficos e estabilidade das opções
+precisam do teste no console; 120 fps estáveis não foram medidos.
 
 ## Envio dos quadros de vídeo na r20
 
@@ -234,14 +299,14 @@ Quando a raiz usada for `/download0/`, procure os mesmos nomes nessa pasta.
 A primeira linha identifica a revisão. Quando disponível, a segunda é uma
 amostra atualizada a cada 250 ms de atividade. Se a rotação falhar, a
 sessão nova é acrescentada ao final, sem sobrescrever a anterior. Nesse
-caso procure a última ocorrência de `Silent Hill r20: main entered`.
+caso procure a última ocorrência de `Silent Hill r21: main entered`.
 
 - `[CRASH]` identifica um sinal fatal recebido pelo processo. `si_addr` é o
   endereço informado pelo sistema e pode ser diferente da instrução executada.
 - `[PC]` registra duas interpretações do contexto de CPU. O layout FreeBSD do
   SDK e o deslocamento 224 observado em outro firmware podem divergir. Os
   nomes são candidatos dentro de intervalos conhecidos do executável.
-- `[PILHA]` mostra chamadas ainda ativas nos 15 módulos instrumentados da
+- `[PILHA]` mostra chamadas ainda ativas nos módulos instrumentados da
   thread principal. A exceção pode ter ocorrido em outra thread. Funções
   embutidas pelo compilador e chamadas externas podem não aparecer.
 - `[HISTORICO]` guarda até 64 marcos recentes. A ordem é dada por `#`, e

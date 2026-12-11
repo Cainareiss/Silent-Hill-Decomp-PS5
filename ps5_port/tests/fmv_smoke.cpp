@@ -24,6 +24,7 @@ unsigned int PcPort_FileTableStartSector(int) { return 0; }
 void ps5_boot_stage(const char*, const char *s) { transcript += s; transcript += '\n'; }
 void ps5_trace_checkpoint(const char *s, int, int) { ps5_boot_stage("",s); }
 void ps5_trace_mark(const char*, int, int) {}
+void ps5_audio_report(const char*) {}
 int PsyX_Pad_SkipButtonHeld(void) { return 0; }
 int PsyX_AudioPushXaFrames(const int16_t*,uint32_t f,uint32_t,uint32_t) { audio+=(int)f; return 0; }
 void PsyX_AudioResetXa(void) {}

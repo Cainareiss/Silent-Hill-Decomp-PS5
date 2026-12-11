@@ -15,6 +15,7 @@
 #ifdef SH_PS5
 #include "ps5_trace.h"
 #include "ps5_boot_trace.h"
+extern "C" void ps5_audio_report(const char* phase);
 #define FMV_TRACE(label, a, b) SH_VALUES(label, a, b)
 #define FMV_CHECKPOINT(label, a, b) ps5_trace_checkpoint(label, a, b)
 #else
@@ -1586,6 +1587,11 @@ static int PlayFromBin(int table_idx, int max_frames)
     }
 
     FMV_CHECKPOINT("FMV: reproducao encerrada", table_idx, done_frames);
+#ifdef SH_PS5
+    {
+        ps5_audio_report("fim da FMV");
+    }
+#endif
     printf("[FMV] BIN playback %s (%d frames from %s)\n",
            presentation_failed ? "failed" : "complete",
            done_frames, e.name);

@@ -193,6 +193,8 @@ if(SH_PS5)
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_exit.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_main.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_trace.c"
+        "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_audio_report.c"
+        "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_gl_transfer.c"
         "${CMAKE_SOURCE_DIR}/../ps5_port/src/ps5_startup_screen.c")
     list(FILTER PC_PORT_SOURCES EXCLUDE REGEX "/fmv/ReadAVI\\.cpp$")
     list(APPEND PC_PORT_SOURCES "${CMAKE_SOURCE_DIR}/../ps5_port/src/fmv_shim/ReadAVI_ps5.cpp")
@@ -204,6 +206,12 @@ if(SH_PS5)
         "${CMAKE_SOURCE_DIR}/src/warning_screen.c"
         "${CMAKE_SOURCE_DIR}/src/fmv/fmv_player.cpp"
         "${CMAKE_SOURCE_DIR}/src/texpack_lazy.c"
+        "${CMAKE_SOURCE_DIR}/src/pc_config.c"
+        "${CMAKE_SOURCE_DIR}/src/pc_game_options.c"
+        "${CMAKE_SOURCE_DIR}/src/font_region.c"
+        "${CMAKE_SOURCE_DIR}/src/hires_override.c"
+        "${CMAKE_SOURCE_DIR}/src/pc_ttf_text.c"
+        "${DECOMP_DIR}/src/screens/options/options.c"
         "${DECOMP_DIR}/src/bodyprog/sys/game_main.c"
         "${DECOMP_DIR}/src/bodyprog/events/title.c"
         "${DECOMP_DIR}/src/bodyprog/events/game_sys_states.c"

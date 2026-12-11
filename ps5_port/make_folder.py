@@ -261,7 +261,7 @@ def main():
     # implementation additionally imports the console's LibcInternal ABI.
     libs += [sdk / f"target/lib/{n}" for n in
              ("libunwind.a", "libc++abi.a", "libc++.a", "libc.a",
-              "libSceLibcInternal.so")] + [rt]
+              "libSceLibcInternal.so", "libSceAudioOut.so")] + [rt]
     for p in libs:
         if not Path(p).is_file():
             raise SystemExit(f"missing link input: {p}")
