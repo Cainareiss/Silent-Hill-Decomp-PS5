@@ -967,16 +967,15 @@ int main(int argc, char* argv[])
             snprintf(g_PcConfig.languageCode, sizeof(g_PcConfig.languageCode), "%s", code);
     }
 
-    /* The current PS5 SDL bridge owns one fixed fullscreen drawable.  Keep
-     * the game's logical render size identical to the selected verified SDK
-     * profile; accepting an old desktop config here would make window/context
-     * creation fail before the options menu can repair it. */
-    g_PcConfig.windowWidth     = SH_PS5_DISPLAY_WIDTH;
-    g_PcConfig.windowHeight    = SH_PS5_DISPLAY_HEIGHT;
+    /* Resolve the saved mode before SDL initializes EGL. */
+    {
+        extern void ps5_display_init(int*, int*, int*);
+        ps5_display_init(&g_PcConfig.windowWidth, &g_PcConfig.windowHeight,
+                         &g_PcConfig.refreshRate);
+    }
     g_PcConfig.fullscreen      = 1;
-    g_PcConfig.refreshRate     = SH_PS5_DISPLAY_FPS;
     g_PcConfig.vsync           = 1;
-    g_PcConfig.fpsCap          = SH_PS5_DISPLAY_FPS;
+    g_PcConfig.fpsCap          = g_PcConfig.refreshRate;
     g_PcConfig.frameInterp     = 0;
     g_PcConfig.frameInterpFps  = 0;
     g_PcConfig.nativeResolution = 0;

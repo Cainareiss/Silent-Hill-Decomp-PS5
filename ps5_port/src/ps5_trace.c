@@ -545,7 +545,7 @@ void ps5_trace_start(void) {
     if (kept_previous) note("[AVISO] Sessao anterior mantida acima");
     if (snapshot_fd>=0) snapshot("inicializacao");
     else note("[AVISO] Sem amostra fixa. Historico de progresso habilitado.");
-    snprintf(line,sizeof(line),"[SESSAO] build=%.32s perfil=%dx%d@%d inicio=%lld arquivo=%s",
+    snprintf(line,sizeof(line),"[SESSAO] build=%.32s perfil_padrao=%dx%d@%d inicio=%lld arquivo=%s",
              ps5_trace_build_id,SH_PS5_DISPLAY_WIDTH,SH_PS5_DISPLAY_HEIGHT,SH_PS5_DISPLAY_FPS,
              (long long)time(NULL),log_path);
     note(line);

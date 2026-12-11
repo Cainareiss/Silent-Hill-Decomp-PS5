@@ -14,6 +14,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <stddef.h>
+#include <errno.h>
 #include "xa_player.h"
 #include "sh_log.h"
 #include <SDL.h>
@@ -2102,14 +2103,16 @@ static char** PcConfig_ReadLines(int* outCount)
     size_t curLen = 0;
 
     *outCount = 0;
+    /* A first edit must create config.cfg. Other read failures must never
+     * turn into an empty overwrite of a user's existing configuration. */
     if (!f)
-        return NULL;
+        return errno == ENOENT ? (char**)malloc(sizeof(char*)) : NULL;
     while (fgets(chunk, sizeof(chunk), f))
     {
         size_t cl    = strlen(chunk);
         char*  grown = (char*)realloc(cur, curLen + cl + 1);
         if (!grown)
-            break;
+            goto fail;
         cur = grown;
         memcpy(cur + curLen, chunk, cl + 1);
         curLen += cl;
@@ -2120,7 +2123,7 @@ static char** PcConfig_ReadLines(int* outCount)
             int    ncap = cap ? cap * 2 : 1024;
             char** more = (char**)realloc(lines, sizeof(char*) * (size_t)ncap);
             if (!more)
-                break;
+                goto fail;
             lines = more;
             cap   = ncap;
         }
@@ -2128,15 +2131,27 @@ static char** PcConfig_ReadLines(int* outCount)
         cur        = NULL;
         curLen     = 0;
     }
-    if (cur && n < cap)
+    if (ferror(f)) goto fail;
+    if (cur) {
+        if (n == cap) {
+            char** more = (char**)realloc(lines, sizeof(char*) * (size_t)(n+1));
+            if (!more) goto fail;
+            lines = more;
+        }
         lines[n++] = cur;
-    else
-        free(cur);
+        cur = NULL;
+    }
     fclose(f);
     if (lines == NULL)
         lines = (char**)malloc(sizeof(char*));
     *outCount = n;
     return lines;
+fail:
+    free(cur);
+    while (n) free(lines[--n]);
+    free(lines);
+    fclose(f);
+    return NULL;
 }
 
 static void PcConfig_FreeLines(char** lines, int n)
@@ -2211,6 +2226,8 @@ void PcConfig_SaveKeyValues(const char* const* keys, const char* const* values, 
     {
         for (i = 0; i < n; i++)
             fputs(lines[i], f);
+        if (n && lines[n-1][0] && lines[n-1][strlen(lines[n-1])-1] != '\n')
+            fputc('\n', f);
         for (k = 0; k < count; k++)
         {
             if (!found[k] && keys[k] != NULL && keys[k][0] != '\0' && values[k] != NULL)

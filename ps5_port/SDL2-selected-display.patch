@@ -1,0 +1,81 @@
+--- a/integration/SDL2/SDL_ps5g19.c
++++ b/integration/SDL2/SDL_ps5g19.c
+@@ -4,6 +4,7 @@
+  * Built inside SDL2; public SDL APIs and the upstream event queue are unchanged.
+  */
+ #include "SDL_internal.h"
++#include "SDL_hints.h"
+ #include "video/SDL_sysvideo.h"
+ #include "events/SDL_keyboard_c.h"
+ #include <EGL/egl.h>
+@@ -21,6 +22,7 @@
+     SDL_Window *window;
+     SDL_threadID thread;
+     int interval;
++    int width, height, hz;
+ } G19;
+ 
+ static int egl_error(const char *operation)
+@@ -33,6 +35,8 @@
+     return SDL_ThreadID() == g->thread ? 0 :
+         SDL_SetError("G19 requires the video thread");
+ }
++
++int SDL_PS5SelectedDisplayVersion(void) { return 1; }
+ 
+ static int video_init(_THIS)
+ {
+@@ -40,13 +44,22 @@
+     int index;
+     SDL_DisplayMode mode = { SDL_PIXELFORMAT_ABGR8888, SH_PS5_DISPLAY_WIDTH,
+                             SH_PS5_DISPLAY_HEIGHT, SH_PS5_DISPLAY_FPS, NULL };
++    /* A single immutable mode per SDL video lifetime, selected before EGL. */
++    const char *hint = SDL_GetHint("SH_PS5_DISPLAY_MODE");
++    int w=0, h=0, hz=0;
++    char extra;
++    if (hint && SDL_sscanf(hint,"%dx%d@%d%c",&w,&h,&hz,&extra)==3 &&
++        ((w==1920 && h==1080) || (w==2560 && h==1440) || (w==3840 && h==2160)) &&
++        (hz==60 || hz==120)) {
++        mode.w=w; mode.h=h; mode.refresh_rate=hz;
++    }
++    g->width=mode.w; g->height=mode.h; g->hz=mode.refresh_rate;
+     g->thread = SDL_ThreadID();
+     g->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+     if (g->display == EGL_NO_DISPLAY) return egl_error("eglGetDisplay");
+-    if (!eglSetDisplayModePS5(g->display, SH_PS5_DISPLAY_WIDTH,
+-                              SH_PS5_DISPLAY_HEIGHT))
++    if (!eglSetDisplayModePS5(g->display, g->width, g->height))
+         return egl_error("eglSetDisplayModePS5");
+-    if (!eglSetDisplayRefreshPS5(g->display, SH_PS5_DISPLAY_FPS))
++    if (!eglSetDisplayRefreshPS5(g->display, g->hz))
+         return egl_error("eglSetDisplayRefreshPS5");
+     if (!eglInitialize(g->display, NULL, NULL)) {
+         g->display = EGL_NO_DISPLAY;
+@@ -90,11 +103,11 @@
+         EGL_STENCIL_SIZE, _this->gl_config.stencil_size, EGL_NONE
+     };
+     if (on_thread(g) < 0) return -1;
+-    if (g->window || g->surface || window->w != SH_PS5_DISPLAY_WIDTH ||
+-        window->h != SH_PS5_DISPLAY_HEIGHT ||
++    if (g->window || g->surface || window->w != g->width ||
++        window->h != g->height ||
+         !(window->flags & SDL_WINDOW_OPENGL) || (window->flags & SDL_WINDOW_RESIZABLE))
+         return SDL_SetError("G19 requires one fixed %dx%d OpenGL window",
+-                            SH_PS5_DISPLAY_WIDTH, SH_PS5_DISPLAY_HEIGHT);
++                            g->width, g->height);
+     if (_this->gl_config.stereo || _this->gl_config.multisamplebuffers ||
+         _this->gl_config.multisamplesamples || _this->gl_config.floatbuffers ||
+         _this->gl_config.framebuffer_srgb_capable || _this->gl_config.accum_red_size ||
+@@ -230,9 +243,9 @@
+ 
+ static void set_window_size(_THIS, SDL_Window *window)
+ {
+-    (void)_this;
+-    window->w = window->windowed.w = SH_PS5_DISPLAY_WIDTH;
+-    window->h = window->windowed.h = SH_PS5_DISPLAY_HEIGHT;
++    G19 *g = _this->driverdata;
++    window->w = window->windowed.w = g->width;
++    window->h = window->windowed.h = g->height;
+     SDL_SetError("G19 SDL does not support resizing");
+ }
+ 

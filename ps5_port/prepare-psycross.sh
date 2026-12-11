@@ -7,6 +7,7 @@ psycross=$repo/pc_port/PsyCross
 base=$repo/PsyCross-ps5-port.patch
 startup=$repo/PsyCross-ps5-startup.patch
 trace=$here/psycross-trace.patch
+r22=$here/psycross-r22.patch
 
 if [[ ! -f $psycross/CMakeLists.txt ]]; then
     echo "PsyCross submodule is missing; run: git submodule update --init --recursive" >&2
@@ -26,18 +27,25 @@ pinned=$(git -C "$repo" rev-parse HEAD:pc_port/PsyCross)
     git -C "$psycross" apply --cached "$startup"
     git -C "$psycross" diff --no-ext-diff --binary --cached "$pinned" > "$tmp/startup.patch"
     git -C "$psycross" apply --cached "$trace"
+    git -C "$psycross" diff --no-ext-diff --binary --cached "$pinned" > "$tmp/trace.patch"
+    git -C "$psycross" apply --cached "$r22"
     git -C "$psycross" diff --no-ext-diff --binary --cached "$pinned" > "$tmp/complete.patch"
 )
 
 if git -C "$psycross" apply --reverse --check "$tmp/complete.patch" >/dev/null 2>&1; then
     echo "PsyCross PS5 patches already applied"
+elif git -C "$psycross" apply --reverse --check "$tmp/trace.patch" >/dev/null 2>&1; then
+    git -C "$psycross" apply "$r22"
+    echo "Added vertex-buffer ownership fix and GPU diagnostics"
 elif git -C "$psycross" apply --reverse --check "$tmp/startup.patch" >/dev/null 2>&1; then
     git -C "$psycross" apply "$trace"
+    git -C "$psycross" apply "$r22"
     echo "Added continuous PsyCross diagnostics"
 elif git -C "$psycross" apply --reverse --check "$base" >/dev/null 2>&1; then
     git -C "$psycross" apply --check "$startup"
     git -C "$psycross" apply "$startup"
     git -C "$psycross" apply "$trace"
+    git -C "$psycross" apply "$r22"
     echo "Upgraded PsyCross PS5 startup"
 elif git -C "$psycross" apply --check "$tmp/complete.patch"; then
     git -C "$psycross" apply "$tmp/complete.patch"

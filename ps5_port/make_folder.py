@@ -37,7 +37,7 @@ DISPLAY_WIDTH = int(PROFILE_DATA["width"])
 DISPLAY_HEIGHT = int(PROFILE_DATA["height"])
 DISPLAY_FPS = int(PROFILE_DATA["fps"])
 TITLE_ID = PROFILE_DATA["title_id"]
-TITLE_NAME = PROFILE_DATA["title_name"]
+TITLE_NAME = "Silent Hill PS5"
 BUILD = Path(os.environ.get("BUILD_DIR", REPO / f"build/ps5-{PROFILE}"))
 GL_SOURCE = required_env_path("PS5_OPENGL_SOURCE")
 PROFILES_ROOT = os.environ.get("PS5_PROFILES_ROOT")
@@ -192,7 +192,7 @@ def main():
     param["contentVersion"] = f"01.000.{REVISION:03d}"
     param["localizedParameters"]["en-US"]["titleName"] = f"{TITLE_NAME} (r{REVISION})"
     hfr_flags = 0x80040
-    param["attribute3"] = (int(param.get("attribute3", 0)) & ~hfr_flags) | (hfr_flags if DISPLAY_FPS == 120 else 0)
+    param["attribute3"] = (int(param.get("attribute3", 0)) & ~hfr_flags) | hfr_flags
     (OUT / "sce_sys/param.json").write_text(json.dumps(param, indent=2) + "\n")
 
     writer = OUT / "tooling/native/sce_module_writer.cpp"
@@ -297,7 +297,9 @@ def main():
         f"diagnostic_build={build_id}\n"
         f"content_version={param['contentVersion']}\n"
         f"profile={PROFILE}\n"
-        f"display={DISPLAY_WIDTH}x{DISPLAY_HEIGHT}@{DISPLAY_FPS}\n"
+        f"default_display={DISPLAY_WIDTH}x{DISPLAY_HEIGHT}@{DISPLAY_FPS}\n"
+        "display_selection=Options/Resolution; 1080p/1440p/2160p at 60/120; restart to apply\n"
+        "display_config=/data/SilentHill/display.cfg (fallback /download0/display.cfg)\n"
         "renderer=PS5 OpenGL + SDL2\n"
         f"title_id={TITLE_ID}\n"
         "game_data=/data/SilentHill/gamedata or /app0/gamedata\n"

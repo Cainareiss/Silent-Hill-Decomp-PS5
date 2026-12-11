@@ -4261,6 +4261,10 @@ void MainLoop(void) // 0x80032EE0
                 if (s_PcPacketBufEnds[g_ActiveBufferIdx][_ci] != PC_CANARY_VAL) { _canaryOk = 0; break; }
             }
             if (!_canaryOk) {
+#ifdef SH_PS5
+                static int warned;
+                if (!warned++) ps5_trace_problem("OT: buffer de pacotes sobrescrito",g_ActiveBufferIdx,_ci);
+#endif
             }
         }
 #endif

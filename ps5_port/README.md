@@ -6,15 +6,23 @@ jogo ou material proprietário é incluído.
 
 ## Perfis de vídeo
 
-Cada perfil tem um ícone próprio na tela inicial. Quando `/data/SilentHill/`
-permite gravação, os perfis compartilham os dados existentes. Caso contrário,
-o aplicativo usa `/download0/`, a área de dados do próprio título.
+A partir da r22, uma instalação permite selecionar **1080p, 1440p ou 2160p,
+a 60 ou 120 Hz**, na linha `Resolution` das opções gráficas. Use esquerda/direita
+até `2160p_60Hz_(Restart)` para 4K/60, feche o aplicativo pelo menu do PS5 e
+abra-o novamente. A seleção é gravada em `display.cfg` no diretório de dados;
+`Save_failed` indica falha de escrita. A seleção não altera o contexto em uso.
+O log registra o perfil padrão da compilação e depois o perfil solicitado ao SDL.
 
-Dentro do jogo, `Render Scale` continua ajustável e persistente. Por exemplo,
-o perfil 4K pode manter a saída da TV em 2160p, mas renderizar internamente a
-50% (aproximadamente 1080p) e ampliar a imagem. A linha `Resolution` mostra o
-perfil instalado e fica bloqueada, pois o drawable físico não pode ser trocado
-ao vivo pelo SDL atual do PS5.
+O ZIP r22 mantém **PPSA98547**, preservando a instalação e os saves. Os perfis
+abaixo ainda definem o modo padrão e o ID ao compilar instalações separadas;
+eles não são mais necessários para trocar o modo de uma instalação r22.
+Quando `/data/SilentHill/` permite gravação, os perfis compartilham os dados.
+Caso contrário, o aplicativo usa `/download0/`.
+
+`Render Scale` ajusta a resolução interna em relação à saída selecionada.
+Use 100% para renderização interna correspondente a 4K; um valor menor reduz
+somente o render. A frequência selecionada é nominal: não certifica a taxa
+HDMI negociada nem 60/120 fps sustentados em gameplay.
 
 | Perfil | Saída/render | Meta de gameplay | Title ID |
 | --- | --- | --- | --- |
@@ -34,8 +42,8 @@ a porta HDMI e a configuração do PS5 também precisam aceitar 120 Hz.
 
 - checkout atual de `ps5-native-app-boilerplate`;
 - Payload SDK público para PS5;
-- checkout do `ps5-opengl` e um SDK instalado para cada perfil desejado;
-- SDL2 PS5 compilado contra o mesmo perfil do SDK OpenGL;
+- checkout do `ps5-opengl` e SDK com `eglSetDisplayModePS5`/`eglSetDisplayRefreshPS5`;
+- SDL2 PS5 com os três patches abaixo, compilado com o mesmo perfil padrão do jogo;
 - prefixo PacBrew contendo OpenAL e libjpeg reais;
 - CMake, Ninja, Python 3, LLVM/Clang 18 e Git no host.
 
@@ -62,9 +70,16 @@ export PS5_PROFILES_ROOT=/caminho/perfis
 Também é possível informar diretamente `PS5_OPENGL_PREFIX` e
 `PS5_SDL_PREFIX`. Nesse caso, ambos precisam pertencer ao perfil escolhido.
 
-Para gerar SDL2 com o SDK de modos dinâmicos, aplique
-`git apply --unidiff-zero ps5_port/SDL2-runtime-display.patch` na raiz do
-checkout do PS5 OpenGL antes de compilar SDL2. Defina
+Para gerar SDL2 com o SDK de modos dinâmicos, aplique, nesta ordem, na raiz
+do checkout do PS5 OpenGL (use caminhos absolutos até os patches deste projeto):
+
+1. `SDL2-runtime-display.patch` (com `git apply --unidiff-zero`);
+2. `SDL2-native-audio.patch`;
+3. `SDL2-selected-display.patch`.
+
+Recompile SDL2 em uma pasta nova. O executável exige o símbolo
+`SDL_PS5SelectedDisplayVersion`; um SDL antigo não satisfaz o link.
+Defina
 `SH_PS5_DISPLAY_WIDTH`, `SH_PS5_DISPLAY_HEIGHT` e
 `SH_PS5_DISPLAY_FPS` para o mesmo perfil do jogo; o builder agora grava essa
 seleção no receipt e valida o perfil que foi compilado.
@@ -140,6 +155,57 @@ renderizador 3D. Se a pasta estiver vazia, o aplicativo usa a saída de vídeo
 do console para exibir as instruções. Para voltar ao menu, feche o aplicativo
 pelo botão PS. Copie o `.bin` e abra o jogo novamente.
 
+## Correções e teste r22
+
+O teste do usuário confirmou música, FMV e entrada no gameplay na r21, mas
+houve encerramento ao mover Harry e corrupção no menu. O log chegou ao estado
+`InGame`, sem captura fatal; a última amostra ficou no desenho `OT0`. Isso não
+identifica a instrução que causou o encerramento no console.
+
+Foi encontrado um erro reproduzível em `GR_BindVertexBuffer`: vincular um VAO
+não restaura `GL_ARRAY_BUFFER`. O código configurava os atributos e enviava os
+vértices usando o buffer deixado pelo desenho anterior. A correção vincula
+explicitamente o VBO correspondente antes das duas operações, preservando
+buffers de vídeos/menus e a alternância dos buffers da cena. Um teste com Mesa
+OpenGL real falha na função antiga e passa na corrigida: 12 lotes alternados,
+todos os atributos conferidos e dados do buffer de overlay preservados.
+O cache de scissor também é invalidado quando a limpeza das barras o desativa.
+Esses defeitos são candidatos para os sintomas relatados; o teste local não
+prova que todo bug gráfico ou o crash de movimento foi eliminado no PS5.
+
+`PcConfig_ReadLines` agora trata `ENOENT` como configuração nova, permitindo
+salvar a primeira alteração. Outros erros de leitura/alocação continuam
+abortando sem sobrescrever o arquivo existente. Linhas e comentários são
+preservados, inclusive quando o arquivo termina sem quebra de linha.
+
+A escolha de vídeo é persistida por escrita nativa em arquivo temporário,
+`fsync` e rename; somente uma gravação bem-sucedida muda a seleção exibida.
+SDL recebe o modo antes de inicializar EGL. Os seis modos foram verificados
+com o SDL e o adaptador reais, simulando apenas a fronteira EGL: dimensões da
+janela, refresh solicitado, rejeição de resize ao vivo e fallback de hint inválida.
+Isso não substitui a validação HDMI e de desempenho no console.
+
+Os marcos em memória distinguem leitura dos pacotes OT, upload de vértices,
+lotes e `glDrawArrays`. Corrupção do canário do buffer passa a gerar alerta.
+Amostras continuam sendo observações, não um motivo de crash comprovado.
+
+```bash
+python3 ps5_port/tests/run_r22_checks.py \
+  --egl-include /caminho/headers/EGL-e-GL \
+  --sdl-include /caminho/SDL/include
+cmake -S ps5_port/tests/display -B /tmp/sh-display-check \
+  -DSDL_SOURCE=/caminho/SDL -DPS5_GL_SOURCE=/caminho/ps5-opengl \
+  -DPS5_GL_PREFIX=/caminho/SDK
+cmake --build /tmp/sh-display-check --parallel 6
+ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/sh-display-check/display-contract
+```
+
+O ZIP de atualização r22 contém somente `PPSA98547/eboot.bin`, `trace.sym`,
+`sce_sys/param.json` e `PS5_BUILD_INFO.txt`. Mescle com a instalação existente;
+não substitui BIN, imagens, tema, configurações ou saves. Confirme
+`Silent Hill r22: main entered` no log. Ainda precisa de teste no console:
+menu sem corrupção, movimentação contínua e seleção 2160p/60 após reabrir.
+
 ## Áudio e menus na r21
 
 A r20 passou pelo vídeo de abertura, mas o usuário relatou silêncio em todo o
@@ -202,8 +268,9 @@ ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/s
 O ZIP de atualização r21 contém somente `PPSA98547/eboot.bin`, `trace.sym`,
 `sce_sys/param.json` e `PS5_BUILD_INFO.txt`. Mescle com a instalação existente.
 O ID permanece `PPSA98547`, a versão é `01.000.021` e o novo log começa com
-`Silent Hill r21: main entered`. Áudio HDMI, gráficos e estabilidade das opções
-precisam do teste no console; 120 fps estáveis não foram medidos.
+`Silent Hill r21: main entered`. O usuário confirmou áudio na r21 e entrada
+no gameplay; as pendências gráficas e de movimento motivaram a r22. Taxas de
+60/120 fps estáveis não foram medidas.
 
 ## Envio dos quadros de vídeo na r20
 
@@ -299,7 +366,7 @@ Quando a raiz usada for `/download0/`, procure os mesmos nomes nessa pasta.
 A primeira linha identifica a revisão. Quando disponível, a segunda é uma
 amostra atualizada a cada 250 ms de atividade. Se a rotação falhar, a
 sessão nova é acrescentada ao final, sem sobrescrever a anterior. Nesse
-caso procure a última ocorrência de `Silent Hill r21: main entered`.
+caso procure a última ocorrência do marcador da revisão instalada.
 
 - `[CRASH]` identifica um sinal fatal recebido pelo processo. `si_addr` é o
   endereço informado pelo sistema e pode ser diferente da instrução executada.

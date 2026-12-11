@@ -1,0 +1,148 @@
+--- a/src/render/PsyX_render.cpp
++++ b/src/render/PsyX_render.cpp
+@@ -1,3 +1,8 @@
++#ifdef __PROSPERO__
++#include "ps5_trace.h"
++#else
++#define SH_VALUES(label,a,b) ((void)0)
++#endif
+ #ifdef _WIN32
+ #define NOMINMAX
+ #define WIN32_LEAN_AND_MEAN
+@@ -5229,6 +5234,7 @@
+ 			glClearColor(r / 255.0f, g / 255.0f, b / 255.0f, 1.0f);
+ 			glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+ 			glDisable(GL_SCISSOR_TEST);
++			g_PreviousScissorState = -999;
+ 			return;
+ 		}
+ 	}
+@@ -9001,6 +9007,11 @@
+ {
+ #if USE_OPENGL
+ 	glBindVertexArray(g_glVertexArray[g_curVertexBuffer]);
++	/* ARRAY_BUFFER is context state, not VAO state. Attribute definitions and
++	 * the subsequent upload must target this frame's VBO, even after an FMV,
++	 * menu overlay or far mesh left a different buffer bound. Otherwise the
++	 * frame overwrites that object's storage and draws through stale bindings. */
++	glBindBuffer(GL_ARRAY_BUFFER, g_glVertexBuffer[g_curVertexBuffer]);
+ 
+ 	glEnableVertexAttribArray(a_position);
+ 	glEnableVertexAttribArray(a_texcoord);
+@@ -9271,6 +9282,13 @@
+ 
+ void GR_UpdateVertexBuffer(const GrVertex* vertices, int num_vertices)
+ {
++    SH_VALUES("GPU: preparar VBO", num_vertices, g_curVertexBuffer);
++    if (num_vertices < 0 || (num_vertices > 0 && !vertices)) {
++#ifdef __PROSPERO__
++        ps5_trace_problem("GPU: vertices invalidos",num_vertices,vertices!=NULL);
++#endif
++        return;
++    }
+ 	if (num_vertices >= MAX_VERTEX_BUFFER_SIZE)
+ 	{
+ 		eprinterr("MAX_VERTEX_BUFFER_SIZE reached, expect rendering errors\n");
+@@ -9312,7 +9330,9 @@
+ 			cap = MAX_VERTEX_BUFFER_SIZE;
+ 		glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)cap * sizeof(GrVertex), NULL, GL_STREAM_DRAW);
+ 	}
++	SH_VALUES("GPU: upload VBO (vertices, bytes)",num_vertices,num_vertices*sizeof(GrVertex));
+ 	glBufferSubData(GL_ARRAY_BUFFER, 0, num_vertices * sizeof(GrVertex), vertices);
++	SH_VALUES("GPU: upload VBO retornou",num_vertices,0);
+ 
+ 	/* The per-pixel lighting stream lives in its own buffer so the frame's
+ 	 * vertex layout, and every frame with the option off, is untouched. Off, the
+@@ -9353,7 +9373,9 @@
+ void GR_DrawTriangles(int start_vertex, int triangles)
+ {
+ #if USE_OPENGL
++	SH_VALUES("GPU: glDrawArrays (inicio, triangulos)",start_vertex,triangles);
+ 	glDrawArrays(GL_TRIANGLES, start_vertex, triangles * 3);
++	SH_VALUES("GPU: glDrawArrays retornou",start_vertex,triangles);
+ #else
+ #error
+ #endif
+--- a/src/gpu/PsyX_GPU.cpp
++++ b/src/gpu/PsyX_GPU.cpp
+@@ -1,3 +1,8 @@
++#ifdef __PROSPERO__
++#include "ps5_trace.h"
++#else
++#define SH_VALUES(label,a,b) ((void)0)
++#endif
+ #include "PsyX_GPU.h"
+ 
+ #include "PsyX/PsyX_public.h"
+@@ -3786,6 +3791,7 @@
+ 
+ void DrawAllSplits()
+ {
++	SH_VALUES("GPU: enviar vertices (vertices, lotes)", g_vertexIndex, g_splitIndex);
+ 	PerfCpuScope perfScope(&g_PsyX_CpuDrawMs, true);
+ 
+ #ifdef _DEBUG
+@@ -3816,6 +3822,7 @@
+ 
+ 	// next code ideally should be called before EndScene
+ 	GR_UpdateVertexBuffer(g_vertexBuffer, g_vertexIndex);
++	SH_VALUES("GPU: vertices enviados", g_vertexIndex, g_splitIndex);
+ 	{
+ 		extern void GR_BindPoolArray(void);
+ 		GR_BindPoolArray();
+@@ -3861,6 +3868,7 @@
+ 	 * and UI passes outside the item-depth bracket retain their original order. */
+ 	for (int i = 1; i <= g_splitIndex; i++)
+ 	{
++		SH_VALUES("GPU: desenhar lote (indice, vertices)", i, g_splits[i].numVerts);
+ 		if (g_PsyX_ForceItemDepth)
+ 		{
+ 			int end = i;
+@@ -3973,6 +3981,7 @@
+ 		 * legitimately submits far more than the old 16k prims. */
+ 		for (int safety = 0; safety < (1 << 20); safety++)
+ 		{
++			SH_VALUES("GPU: ler pacote OT (endereco baixo, alto)", basePacket, basePacket >> 32);
+ 			const int tagLength = getlen(basePacket);
+ 			if (tagLength > 0 && tagLength <= 32)
+ 			{
+@@ -4069,6 +4078,10 @@
+ 			}
+ 			else if (tagLength > 32)
+ 			{
++#ifdef __PROSPERO__
++                static int badTags;
++                if (badTags++ < 8) ps5_trace_problem("GPU: tamanho de pacote OT invalido",tagLength,safety);
++#endif
+ 				eprinterr("got invalid tag length %d, code %d\n", tagLength, reinterpret_cast<P_TAG*>(basePacket)->code);
+ 				static int s_badTagDumped = 0;
+ 				if (!s_badTagDumped) {
+--- a/src/psx/libgpu.c
++++ b/src/psx/libgpu.c
+@@ -1,3 +1,8 @@
++#ifdef __PROSPERO__
++#include "ps5_trace.h"
++#else
++#define SH_VALUES(label,a,b) ((void)0)
++#endif
+ #include "psx/libgte.h"
+ #include "psx/libgpu.h"
+ #include "psx/libetc.h"
+@@ -464,6 +469,7 @@
+ 
+ void DrawOTag(u_long* p)
+ {
++	SH_VALUES("GPU: DrawOTag", (uintptr_t)p, (uintptr_t)p >> 32);
+ 	do
+ 	{
+ 		if (g_GPUDisabledState)
+@@ -486,7 +492,9 @@
+ 			extern unsigned g_wmSplits, g_wmVerts, g_wmOtDraws;
+ 			extern int g_splitIndex, g_vertexIndex;
+ 			Uint64 t0 = (g_PsxWholeMapProbe == 1) ? SDL_GetPerformanceCounter() : 0;
++			SH_VALUES("GPU: interpretar OT", (uintptr_t)p, (uintptr_t)p >> 32);
+ 			ParsePrimitivesLinkedList(p, 0);
++			SH_VALUES("GPU: OT interpretada (vertices, lotes)", g_vertexIndex, g_splitIndex);
+ 			if (g_PsxWholeMapProbe == 1)
+ 			{
+ 				Uint64 t1 = SDL_GetPerformanceCounter();

@@ -1,6 +1,7 @@
 #include "game.h"
 #ifdef SH_PS5
 #include "ps5_trace.h"
+#include "ps5_display.h"
 #endif
 
 #include <memory.h>
@@ -571,9 +572,7 @@ static const char* PcOpt_ValueLabel(const s_PcOpt* e, char* buf, int bufsz)
 {
     if (e->kind == PCK_RES) {
 #ifdef SH_PS5
-        snprintf(buf, bufsz, "%dx%d_%dHz", SH_PS5_DISPLAY_WIDTH,
-                 SH_PS5_DISPLAY_HEIGHT, SH_PS5_DISPLAY_FPS);
-        return buf;
+        return ps5_display_label();
 #else
         if (g_PcConfig.nativeResolution)
             return "Native_PSX";
@@ -644,11 +643,14 @@ static void PcOpt_Adjust(const s_PcOpt* e, int dir)
     char vbuf[24];
 
 #ifdef SH_PS5
-    /* The native SDL/OpenGL surface is fixed by the installed SDK profile.
-     * Resolution/refresh changes are separate home-screen profiles; trying to
-     * resize this live surface would make the driver reject the window. */
-    if (e->kind == PCK_RES || e->kind == PCK_WINMODE)
+    if (e->kind == PCK_RES) {
+        if (ps5_display_adjust(dir))
+            SH_DBG_ECHO("Display saved. Close and reopen the game to apply.");
+        else
+            SH_DBG_ECHO("Could not save display mode.");
         return;
+    }
+    if (e->kind == PCK_WINMODE) return;
 #endif
 
     if (e->kind == PCK_RES) {
