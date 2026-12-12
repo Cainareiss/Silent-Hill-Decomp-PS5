@@ -11,6 +11,30 @@
 
   Play on the web: https://sh1pc.com/play/
 
+## PS5: continuidade para o Codex
+
+**Prioridade: recuperar a inicialização no PS5 Slim.** No teste de 12/12/2026 (hora de Fortaleza), a atualização r23 apresentou erro e o jogo não abriu. Não foram fornecidos o código do erro nem um log novo dessa tentativa. Ainda não sabemos se o executável correto chegou ao `main` ou se falhou depois, antes de mostrar a primeira tela.
+
+### Ponto de partida
+
+- Trabalhe na branch **`main`**. A branch `pc-port` é a base de PC, não a continuação do PS5.
+- [r22, última revisão que entrou em gameplay](https://github.com/Cainareiss/Silent-Hill-Decomp-PS5/commit/3ac04ab71d60d350a76ad881281b58a42872e6ae): a música funcionou e Harry andou um pouco antes de o jogo fechar. O log chegou a `InGame`, quadro 5687, por volta de 121 s. A última amostra antecede `SDL_GL_SwapWindow`; não houve `[CRASH]` ou `[SAIDA]`, e isso não identifica a causa.
+- [r23, revisão em que o problema de inicialização foi relatado](https://github.com/Cainareiss/Silent-Hill-Decomp-PS5/commit/622d7c9ac2f7592346ba7828f5c7d21a4a406519): limita o envio de camadas de textura, restaura estado OpenGL, registra as dimensões em `[VIDEO-REAL]` e mantém um diário com checksum no início do log. [Veja o delta r22 → r23](https://github.com/Cainareiss/Silent-Hill-Decomp-PS5/compare/3ac04ab71d60d350a76ad881281b58a42872e6ae...622d7c9ac2f7592346ba7828f5c7d21a4a406519). O código anterior de áudio, FMV, VBO e configuração de vídeo continua no histórico.
+- Pacote entregue para teste: `Silent-Hill-PS5-r23-PPSA98547.zip`, versão `01.000.023`, build `2dc4a3ba53719a80591934babcd0e411`, perfil padrão 1080p/120. SHA-256: `9ebd71e1421d001ad15d53947f46faf3a396f38640495e2880315762d75b615e`. Era **uma atualização de quatro arquivos**, não uma instalação completa: `eboot.bin`, `trace.sym`, `sce_sys/param.json`, `PS5_BUILD_INFO.txt`. Não contém os módulos restantes, o BIN, os saves nem o tema.
+
+### Investigue nesta ordem
+
+1. **Confirme qual cópia iniciou.** Registre o erro exato na tela, se foi atualização sobre a pasta existente, e se há mais de uma instalação com o mesmo Title ID. Faça backup dos saves, do BIN e das configurações antes de trocar arquivos. Compare os quatro arquivos do mesmo pacote e os módulos da instalação-base; não misture executável e mapa de símbolos de builds diferentes.
+2. **Veja se a r23 chegou ao código do jogo.** Preserve o log antes de reabrir. Confira `/data/SilentHill/boot.log` e `boot.previous.log`, inclusive o fallback em `/download0/`. Procure uma sessão nova com `Silent Hill r23: main entered`; log antigo, falta de permissão de escrita ou ausência de marcador não provam onde falhou. Se houver marcador novo, analise o arquivo inteiro com `python3 ps5_port/analyze_log.py /caminho/boot.log`; mantenha o início do arquivo para ler o diário. Se não houver, investigue empacotamento e inicialização antes de mexer em texturas: compare `param.json`, módulos/imports e segmentos do executável com uma instalação que já abriu.
+3. **Isole a regressão.** Use r22 e r23 em checkouts separados, com o mesmo conjunto de dependências, dados e modo de vídeo, uma variável por vez. Verifique o modo persistido em `display.cfg`; teste 1080p/60 como referência, preservando o arquivo original. Compare os pacotes completos e a atualização incremental separadamente. Se a r23 chegou ao `main`, separe o diário/diagnóstico inicial do caminho de áudio e vídeo e das mudanças de textura. Não deduza a causa só pelo último marco nem gere outro ZIP às cegas.
+4. **Valide em etapas.** Primeiro, o título abre e registra a revisão; depois, menu e FMV aparecem com som; por fim, Harry passa do trecho em que a r22 fechava. Depois disso, trate fontes cortadas/corrompidas e 4K como pendências separadas. Compare as dimensões internas do log com o sinal que a tela recebe; opção selecionada não confirma saída HDMI em 4K.
+
+### Build e testes
+
+Veja [ps5_port/README.md](ps5_port/README.md) para empacotamento, perfis e testes. O ZIP entregue foi compilado com LLVM/Clang 18, OpenGL SDK **1.0.4**, SDL PS5 2.30.12 no commit `8c56053f13ca13a0c050de613706ff69eb615836` com os três patches versionados, template nativo `470695e`, Payload SDK v0.42 e PacBrew v0.40.2. As alterações do PsyCross vêm dos patches versionados aplicados por `ps5_port/prepare-psycross.sh`; não publique a subárvore modificada à parte. Os testes locais `run_r23_checks.py`, `run_r22_checks.py` e `run_menu_checks.py` passaram na compilação entregue, assim como as verificações de empacotamento. Esses testes não validam a inicialização no PS5.
+
+Mantenha logs brutos, BIN, saves e arquivos privados de apresentação fora do Git. Nenhuma correção da regressão ou nova build está incluída neste repasse.
+
 ## Unofficial PS5 native port
 
 This branch adds native PS5 packaging with selectable 4K, 1440p and 1080p
