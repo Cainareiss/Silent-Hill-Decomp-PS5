@@ -114,15 +114,20 @@ def link_inputs():
 
 def verify_trace_io(objs):
     # The game links PS1 memory-card functions with these POSIX names.
-    # Inspect the recorder alone, before --wrap and the final link hide them.
-    trace, = [p for p in objs if p.name in ("ps5_trace.c.obj", "ps5_trace.c.o")]
-    listing = run("llvm-nm", "--undefined-only", trace, capture_output=True, text=True).stdout
-    imports = {line.split()[-1] for line in listing.splitlines() if line.strip()}
+    # Check both objects before --wrap and the final link hide their imports.
     reserved = {"open", "write", "read", "close", "rename", "lseek", "pwrite"}
-    unsafe = imports & (reserved | {"__real_" + name for name in reserved})
-    missing = {"sceKernelOpen", "sceKernelWrite", "__real_fopen"} - imports
-    if unsafe or missing:
-        raise SystemExit(f"Invalid diagnostic I/O: conflicting={sorted(unsafe)}, missing={sorted(missing)}")
+    blocked = reserved | {"__real_" + name for name in reserved}
+    blocked |= {"mmap", "msync", "munmap", "freopen"}
+    for source, required in (
+        ("ps5_trace.c", {"sceKernelOpen", "sceKernelWrite", "__real_fopen"}),
+        ("ps5_journal.c", {"sceKernelPwrite"}),
+    ):
+        obj, = [p for p in objs if p.name in (source + ".obj", source + ".o")]
+        listing = run("llvm-nm", "--undefined-only", obj, capture_output=True, text=True).stdout
+        imports = {line.split()[-1] for line in listing.splitlines() if line.strip()}
+        unsafe, missing = imports & blocked, required - imports
+        if unsafe or missing:
+            raise SystemExit(f"{source}: conflicting={sorted(unsafe)}, missing={sorted(missing)}")
 
 
 def main():

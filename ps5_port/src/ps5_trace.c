@@ -41,7 +41,7 @@ typedef struct {
 static Event recent[HISTORY];
 static unsigned cursor, frame, in_fault, stopped, lines;
 static int state = -1, step[3], system_id, buffer_id;
-static int log_fd = -1, snapshot_fd = -1;
+static int log_fd = -1, snapshot_fd = -1, snapshot_disabled;
 static char log_path[192];
 static const char title[] = SH_PS5_BUILD_LABEL ": main entered\n";
 static int kept_previous;
@@ -193,13 +193,16 @@ void ps5_trace_world(int map, int room, int x, int y, int z) {
 }
 void ps5_trace_gpu(const char *op, int returned, int a, int b, int critical) {
     /* Driver callbacks can run on a worker; the journal has one writer. */
-    if (!journal_ready || GET(owner)!=pthread_self() || GET(in_fault)) return;
+    if (!critical || GET(owner)!=pthread_self() || !journal_ready || GET(in_fault)) return;
     char line[384];
     snprintf(line,sizeof(line),"ms=%llu frame=%u state=%s step=%d,%d,%d sys=%d map=%d room=%d xyz=%d,%d,%d op=%.96s result=%s a=%d b=%d",
         (unsigned long long)elapsed(),GET(frame),state_name(GET(state)),
         GET(step[0]),GET(step[1]),GET(step[2]),GET(system_id),GET(world_map),GET(world_room),
         GET(world_pos[0]),GET(world_pos[1]),GET(world_pos[2]),op,returned?"RETURN":"BEGIN",a,b);
-    ps5_journal_record(line,critical);
+    if (!ps5_journal_record(snapshot_fd,line)) {
+        journal_ready=0;
+        note("[CAIXA] Falha de escrita; diario desativado para esta sessao");
+    }
 }
 
 /* Symbol ranges are constructed from this exact link, before conversion to SELF.
@@ -429,15 +432,15 @@ static void install_handlers(void) {
 /* A fixed-width line near the top stays fresh, even on an uncatchable kill.
  * The independent descriptor has no O_APPEND; it cannot move the append cursor. */
 static void snapshot(const char *message) {
-    if (snapshot_fd < 0) return;
+    if (snapshot_fd < 0 || snapshot_disabled) return;
     char row[SNAPSHOT_SIZE];
     int n=snprintf(row,sizeof(row),"[AMOSTRA +%llums] %s",(unsigned long long)elapsed(),message);
     if (n<0) return;
     if ((size_t)n<sizeof(row)) memset(row+n,' ',sizeof(row)-(size_t)n);
     row[sizeof(row)-1]='\n';
     if (sceKernelPwrite(snapshot_fd,row,sizeof(row),snapshot_at) != sizeof(row)) {
-        sceKernelClose(snapshot_fd);
-        snapshot_fd=-1;
+        /* The render thread still uses this descriptor at separate offsets. */
+        snapshot_disabled=1;
         note("[AVISO] Amostra periodica indisponivel");
     }
 }
@@ -474,11 +477,6 @@ static void *watchdog(void *unused) {
     for (;;) {
         sceKernelUsleep(250000);
         if (GET(stopped) || GET(in_fault)) break;
-        if (journal_ready) {
-            static int sync_warning;
-            if (ps5_journal_sync()<0 && !sync_warning++)
-                note("[CAIXA] msync assincrono indisponivel; mapeamento permanece compartilhado");
-        }
         Event e;
         if (!latest(&e)) continue;
         uint64_t now=now_ms();
@@ -538,6 +536,7 @@ int ps5_trace_begin(const char *root) {
 }
 void ps5_trace_start(void) {
     char line[320];
+    static const char test[]="[IO] Escrita nativa do PS5 confirmada\n";
     int fd=sceKernelOpen(log_path,O_WRONLY|O_APPEND,0);
     if (fd>=0) {
         PUT(log_fd,fd);
@@ -547,9 +546,8 @@ void ps5_trace_start(void) {
             memset(row,' ',sizeof(row));
             row[sizeof(row)-1]='\n';
             if (emit(row,sizeof(row))==sizeof(row))
-                snapshot_fd=sceKernelOpen(log_path,O_RDWR,0);
+                snapshot_fd=sceKernelOpen(log_path,O_WRONLY,0);
         }
-        static const char test[]="[IO] Escrita nativa do PS5 confirmada\n";
         if (emit(test,sizeof(test)-1)!=sizeof(test)-1) {
             PUT(log_fd,-1);
             sceKernelClose(fd);
@@ -565,35 +563,29 @@ void ps5_trace_start(void) {
     start_ms=now_ms();
     PUT(owner,pthread_self());
     if (snapshot_fd>=0 && GET(log_fd)>=0) {
-        /* Reserve the entire mapped prefix before redirecting stdout or
-         * starting other writers. No truncate, and never touch old sessions. */
-        char blank[512];
-        memset(blank,' ',sizeof(blank)); blank[sizeof(blank)-1]='\n';
-        size_t at=sizeof(title)-1+SNAPSHOT_SIZE;
-        int complete=1;
-        while(at<SH_JOURNAL_END) {
-            size_t n=SH_JOURNAL_END-at;
-            if(n>sizeof(blank)) n=sizeof(blank);
-            blank[n-1]='\n';
-            if(emit(blank,n)!=n) { complete=0; break; }
+        /* The only prior bytes are the header, fixed sample and IO marker.
+         * Reserve complete lines before any other writer starts. Use the
+         * existing write-only descriptors, without file mapping or stdio
+         * redirection. An incomplete reservation must never enable pwrite. */
+        static char blank[SH_JOURNAL_START];
+        _Static_assert(sizeof(blank)%SH_JOURNAL_SLOT==0, "whole journal rows");
+        const size_t used=sizeof(title)-1+SNAPSHOT_SIZE+sizeof(test)-1;
+        _Static_assert(sizeof(title)-1+SNAPSHOT_SIZE+sizeof(test)-1<sizeof(blank),
+                       "prefix larger than journal start");
+        memset(blank,' ',sizeof(blank));
+        for (size_t i=SH_JOURNAL_SLOT; i<=sizeof(blank); i+=SH_JOURNAL_SLOT)
+            blank[i-1]='\n';
+        size_t at=used;
+        while (at<SH_JOURNAL_END) {
+            size_t skip=at%sizeof(blank), n=sizeof(blank)-skip;
+            if (n>SH_JOURNAL_END-at) n=SH_JOURNAL_END-at;
+            if (emit(blank+skip,n)!=n) break;
             at+=n;
         }
-        if(complete) {
-            int mapped=ps5_journal_open(snapshot_fd);
-            journal_ready=1;
-            note(mapped?"[CAIXA] 256 registros compartilhados no inicio deste log; ordenar por seq; checksum detecta escrita incompleta":
-                        "[CAIXA] mmap indisponivel; modo alternativo grava limites de quadro/swap por pwrite");
-        } else note("[CAIXA] Reserva incompleta; historico e sinais continuam ativos");
+        journal_ready=at==SH_JOURNAL_END;
+        note(journal_ready ? "[CAIXA] pwrite ativo para BEGIN/RETURN de apresentacao" :
+                             "[CAIXA] Reserva incompleta; diario desativado");
     }
-    /* The GL SDK used to send the useful GPU/EGL errors to a different file.
-     * Append (never truncate) to the native log; unbuffered for sudden kills. */
-    int stdout_ok=freopen(log_path,"a",stdout)!=NULL;
-    if(stdout_ok) setvbuf(stdout,NULL,_IONBF,0);
-    int stderr_ok=freopen(log_path,"a",stderr)!=NULL;
-    if(stderr_ok) setvbuf(stderr,NULL,_IONBF,0);
-    snprintf(line,sizeof(line),"[DRIVER] stdout=%s stderr=%s destino=boot.log; mensagens anteriores ao main em /download0/ps5-opengl.log",
-             stdout_ok?"integrado":"falhou",stderr_ok?"integrado":"falhou");
-    note(line);
     if (kept_previous) note("[AVISO] Sessao anterior mantida acima");
     if (snapshot_fd>=0) snapshot("inicializacao");
     else note("[AVISO] Sem amostra fixa. Historico de progresso habilitado.");

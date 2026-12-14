@@ -158,7 +158,37 @@ renderizador 3D. Se a pasta estiver vazia, o aplicativo usa a saída de vídeo
 do console para exibir as instruções. Para voltar ao menu, feche o aplicativo
 pelo botão PS. Copie o `.bin` e abra o jogo novamente.
 
-## Diagnóstico e texturas r23
+## r24 em teste no PS5
+
+A r23 falhou antes da notificação no console. A r24 é uma candidata em código.
+A chamada de notificação vem logo após a tentativa de gravar o cabeçalho,
+antes do diagnóstico. Um aviso pode ser recusado pelo sistema. Verifique
+também a última sessão de `boot.log` nas duas pastas de dados.
+
+- `Silent Hill r24: main entered` confirma a gravação do cabeçalho.
+- `[IO]` indica o resultado da abertura e da escrita nativas.
+- `[CAIXA]` indica se o diário está disponível. Ele usa escrita posicionada
+  somente no início e no retorno da apresentação de cada quadro. O diário
+  pode ser desativado sem encerrar o jogo.
+- `[BOOT] diagnostico concluido` marca a passagem para os recursos do jogo.
+  O driver mantém seus canais originais. Preserve também o arquivo
+  `/download0/ps5-opengl.log` se existir.
+
+A r24 remove do gravador o mapeamento compartilhado, a sincronização
+por `msync` e o redirecionamento dos canais do processo. A comparação dos
+pacotes r22 e r23 apontou uma importação adicional de `msync`. Ainda falta
+confirmar no console qual mudança afetou a abertura.
+
+Execute `python3 ps5_port/tests/run_startup_checks.py` no Linux antes de
+compilar. Para manter o ID PPSA98547, use `./ps5_port/package.sh 1080p120`.
+O perfil da compilação é o padrão quando falta uma configuração válida.
+Para testar 1080p/60, guarde uma cópia do `display.cfg` da pasta ativa e
+grave uma linha com `1920 1080 60` nesse arquivo. Restaure a cópia após o
+teste. Preserve o log antes de cada nova tentativa. Compare r22, r23 e r24
+com a mesma instalação base e o mesmo modo. Só depois verifique menu,
+vídeo com áudio e caminhada em InGame.
+
+## Histórico de diagnóstico e texturas da r23
 
 O teste r22 (`c0ff036cef52e69e75c1dffe750bfc71`) chegou a `InGame` e andou
 mais antes de encerrar. Não há `[CRASH]` ou `[SAIDA]`. A última amostra, aos
@@ -201,9 +231,9 @@ python3 ps5_port/tests/run_r23_checks.py \
   --egl-include /caminho/headers/EGL-e-GL --sdl-include /caminho/SDL/include
 ```
 
-Testes locais usam o código real do gravador com SIGABRT, SIGKILL, falha de mmap,
-falha de rotação e escrita parcial. Conferem stdout/stderr no mesmo arquivo,
-256 registros sobreviventes, checksum e classificação sem inventar uma causa.
+O teste atual usa o gravador com SIGABRT, SIGKILL, falhas de reserva, escrita
+parcial, falhas de rotação e de amostragem. Confere os 256 registros de
+apresentação, o checksum e a ordem de inicialização.
 Mesa OpenGL real + ASan/UBSan confere os bytes RG8 de arrays com múltiplas camadas,
 pitch/alinhamento/skips, offsets e linhas maiores que 8 KiB. Confere também
 VRAM com estado anterior deliberadamente diferente. São testes de contrato em

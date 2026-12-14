@@ -18,13 +18,20 @@ extern const char* g_Ps5Root;
 int main(int argc, char** argv)
 {
     char launch[160];
-    if (ps5_select_writable_root()) {
+    int writable = ps5_select_writable_root();
+    if (writable) {
         snprintf(launch, sizeof(launch), SH_PS5_BUILD_LABEL " - Log: %sboot.log", g_Ps5Root);
-        ps5_trace_start();
     } else {
         snprintf(launch, sizeof(launch), SH_PS5_BUILD_LABEL " - Falha ao gravar boot.log em /data/SilentHill e /download0");
     }
-    ps5_notify(launch);
+    /* The small session header is already closed. Notify before any optional
+     * diagnostics so a recorder failure cannot hide this milestone. */
+    int notification = ps5_notify(launch);
+    if (writable) {
+        ps5_trace_start();
+        if (notification) ps5_trace_problem("notificacao inicial", notification, 0);
+        ps5_boot_stage("a", "[BOOT] diagnostico concluido; preparando recursos");
+    }
     SH_MARK("instalacao de recursos");
     ps5_install_assets();
     ps5_boot_stage("a", "Assets checked; starting game on title entry thread");
